@@ -6,7 +6,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-volatile int dsr_flash_frame; int dsr_verbose; long dsr_stat[8]; double dsr_gpu_ms[100000]; int dsr_frame;
+volatile int dsr_flash_frame; int dsr_verbose; long dsr_stat[8]; double dsr_gpu_ms[1000000]; int dsr_frame;
 #define MAXSURF 65536
 #define STAGE_SURF (MAXSURF - 2)    /* pixels for a scaled surface, before they are drawn into it larger (and reads, smaller) */
 /* w, h: the game's size of a surface. sc: how much larger its texture is (the interface size, DSR_RENDER_SCALE: the game
@@ -158,7 +158,7 @@ static void commit(DSRRenderer *r)
     end_enc(r);
     if (r->cb) {
         if (dsr_verbose) [r->cb addCompletedHandler:^(id<MTLCommandBuffer> cb) { if (cb.error) fprintf(stderr, "command buffer error: %s\n", cb.error.localizedDescription.UTF8String); }];
-        int f = dsr_frame; [r->cb addCompletedHandler:^(id<MTLCommandBuffer> cb) { if (f < 100000) dsr_gpu_ms[f] += (cb.GPUEndTime - cb.GPUStartTime) * 1000.0; }];
+        int f = dsr_frame; [r->cb addCompletedHandler:^(id<MTLCommandBuffer> cb) { if (f < 1000000) dsr_gpu_ms[f] += (cb.GPUEndTime - cb.GPUStartTime) * 1000.0; }];
         { uint64_t serial = r->cb_serial; volatile uint64_t *done = &r->done_serial;   /* kept buffers the GPU no longer reads may be written in place */
           [r->cb addCompletedHandler:^(id<MTLCommandBuffer> cb) { (void)cb; uint64_t d = __atomic_load_n(done, __ATOMIC_ACQUIRE); if (serial > d) __atomic_store_n(done, serial, __ATOMIC_RELEASE); }]; }
         [r->cb commit]; r->last_cb = r->cb; r->cb = nil;

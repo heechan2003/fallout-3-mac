@@ -80,9 +80,9 @@ static void *render_thread(void *arg)
                         if (!t0) t0 = now;
                         if (last) { double ft = now - last; if (ft > worst) worst = ft; if (ft > 0.025) spikes++; } last = now;
                         if (now - t0 >= 1.0) {
-                            extern long dsr_stat[8]; extern double dsr_gpu_ms[100000]; extern int dsr_frame;
+                            extern long dsr_stat[8]; extern double dsr_gpu_ms[1000000]; extern int dsr_frame;
                             double gsum = 0, gmax = 0; int gn = 0;   // frames whose command buffers have completed (two behind)
-                            for (int k = (int)f0 - 2; k < dsr_frame - 2; k++) if (k >= 0 && k < 100000) { gsum += dsr_gpu_ms[k]; if (dsr_gpu_ms[k] > gmax) gmax = dsr_gpu_ms[k]; gn++; }
+                            for (int k = (int)f0 - 2; k < dsr_frame - 2; k++) if (k >= 0 && k < 1000000) { gsum += dsr_gpu_ms[k]; if (dsr_gpu_ms[k] > gmax) gmax = dsr_gpu_ms[k]; gn++; }
                             fprintf(stderr, HOST_NAME ": frame %u (%ux%u) %.1f fps; draws %ld, dropped %ld/%ld/%ld/%ld; gpu %.2f ms (max %.2f); longest frame %.1f ms, %d over 25 ms\n",
                                     fno, w, h, (fno - f0) / (now - t0), dsr_stat[0], dsr_stat[1], dsr_stat[2], dsr_stat[3], dsr_stat[4],
                                     gn ? gsum / gn : 0, gmax, worst * 1000, spikes);
