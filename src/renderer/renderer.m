@@ -60,7 +60,7 @@ struct DSRRenderer {
     uint64_t gdso_k[256]; id<MTLDepthStencilState> gdso_v[256]; int gdso_n;
     id<MTLBuffer> vb[DSR_VBUFS]; uint64_t vb_use[DSR_VBUFS];   /* kept vertex/index buffers (DSR_VBUF_DATA); the command buffer that last used each */
     uint64_t cb_serial; volatile uint64_t done_serial;          /* command buffers made, and finished on the GPU */
-    id<MTLBuffer> vis; uint32_t vis_next; volatile uint32_t *qres; int qactive; uint32_t qseg[64], nqseg;   /* occlusion queries (DSR_QUERY) */
+    id<MTLBuffer> vis; uint32_t vis_next; volatile uint32_t *qres; int qactive; uint32_t qseg[64], qsamp[64], nqseg, enc_samples;   /* occlusion queries (DSR_QUERY) */
 };
 
 static void mat_ident(float *m) { memset(m, 0, 64); m[0] = m[5] = m[10] = m[15] = 1; }
@@ -300,7 +300,7 @@ static id<MTLRenderCommandEncoder> enc_for(DSRRenderer *r, uint32_t rt, uint32_t
     } else if (z) { p.depthAttachment.texture = z->tex; p.depthAttachment.loadAction = MTLLoadActionLoad; p.depthAttachment.storeAction = MTLStoreActionStore;
              p.stencilAttachment.texture = z->tex; p.stencilAttachment.loadAction = MTLLoadActionLoad; p.stencilAttachment.storeAction = MTLStoreActionStore; }
     if (r->vis) p.visibilityResultBuffer = r->vis;
-    r->enc = [cmdbuf(r) renderCommandEncoderWithDescriptor:p]; r->enc_rt = rt; r->enc_ds = z ? ds : 0; r->encoders++;
+    r->enc = [cmdbuf(r) renderCommandEncoderWithDescriptor:p]; r->enc_rt = rt; r->enc_ds = z ? ds : 0; r->enc_samples = ns; r->encoders++;
     memset(&r->es, 0, sizeof r->es); r->es.cull = -1;
     [r->enc setFrontFacingWinding:MTLWindingClockwise];   // same convention as D3D
     if (r->qactive) query_segment(r);
@@ -1183,12 +1183,14 @@ static void gdraw(DSRRenderer *r, const uint32_t *p, uint32_t size, int vb)
     memset(&r->es, 0, sizeof r->es); r->es.cull = -1;   /* the fixed-function path sets its state again */
 }
 /* ---- occlusion queries (DSR_QUERY): samples counted into the visibility buffer, a slot per render pass the query spans
- * (Metal counts per pass); the sum is published when the command buffer that ended the query has finished ---- */
+ * (Metal counts per pass, in samples: turned into pixels, as the game compares counts from multisampled and plain
+ * passes, for instance VATS's visible share of a limb); the sum is published when the command buffer that ended the query has finished ---- */
 #define VIS_SLOTS 8192
 static void query_segment(DSRRenderer *r)            /* the active query in the current encoder: a fresh slot */
 {
     if (!r->enc || !r->vis || r->nqseg >= 64) return;
     uint32_t slot = r->vis_next++ % VIS_SLOTS; ((uint64_t *)r->vis.contents)[slot] = 0;
+    r->qsamp[r->nqseg] = r->enc_samples;
     r->qseg[r->nqseg++] = slot; [r->enc setVisibilityResultMode:MTLVisibilityResultModeCounting offset:slot * 8];
 }
 void dsr_renderer_set_queries(DSRRenderer *r, volatile uint32_t *results) { r->qres = results; }
@@ -1205,10 +1207,10 @@ static void query(DSRRenderer *r, const uint32_t *p)
     if (r->qactive != (int)k) { if (r->qres) { r->qres[k] = 1000; __atomic_store_n(&r->qres[1024 + k], p[2], __ATOMIC_RELEASE); } return; }   /* an End without a Begin */
     if (r->enc) [r->enc setVisibilityResultMode:MTLVisibilityResultModeDisabled offset:0];
     r->qactive = 0;
-    uint32_t n = r->nqseg, serial = p[2]; uint32_t *segs = malloc(sizeof r->qseg); memcpy(segs, r->qseg, sizeof r->qseg); r->nqseg = 0;
+    uint32_t n = r->nqseg, serial = p[2]; uint32_t *segs = malloc(sizeof r->qseg + sizeof r->qsamp); memcpy(segs, r->qseg, sizeof r->qseg); memcpy(segs + 64, r->qsamp, sizeof r->qsamp); r->nqseg = 0;
     volatile uint32_t *qres = r->qres; id<MTLBuffer> vis = r->vis;
     [cmdbuf(r) addCompletedHandler:^(id<MTLCommandBuffer> cb) { (void)cb;
-        uint64_t sum = 0; for (uint32_t j = 0; j < n; j++) sum += ((const uint64_t *)vis.contents)[segs[j]];
+        uint64_t sum = 0; for (uint32_t j = 0; j < n; j++) sum += (((const uint64_t *)vis.contents)[segs[j]] + segs[64 + j] - 1) / segs[64 + j];
         free(segs);
         if (getenv("DSR_QUERYLOG")) fprintf(stderr, "query %u serial %u -> %llu (%u passes)\n", k, serial, (unsigned long long)sum, n);
         if (qres) { qres[k] = (uint32_t)(sum > 0xffffffffu ? 0xffffffffu : sum); __atomic_store_n(&qres[1024 + k], serial, __ATOMIC_RELEASE); } }];

@@ -367,19 +367,21 @@ M(qy_GetDevice, 2) ME(Query9, O9_QUERY) rt_w32(G_MEM, ARG(1), me->dev->g); me->d
 M(qy_GetType, 1) ME(Query9, O9_QUERY) RET(me->type, 1); END
 M(qy_GetDataSize, 1) ME(Query9, O9_QUERY) RET(me->type == 8 ? 4 : me->type == 9 ? 4 : 0, 1); END
 /* occlusion queries (type 9) run on the GPU (DSR_QUERY): GetData is S_FALSE until the renderer has published the count
- * for the last End; a game that spins on it gets the previous count after a while rather than waiting forever. Events
+ * for the last End (serials are never reused: a slot still holds the result of the query that had it before); a game that spins on it gets the previous count after a while rather than waiting forever. Events
  * (type 8) and other types: done at once. */
+static uint32_t query_serial;
 volatile uint32_t *dsr_query_results(void);
 M(qy_Issue, 2) ME(Query9, O9_QUERY)                    /* (flags: D3DISSUE_END 1, D3DISSUE_BEGIN 2) */
     if (me->type == 9 && me->slot) {
         uint32_t *p = cmd_begin(DSR_QUERY, 12); p[0] = me->slot; p[1] = (ARG(1) & 2) ? 1 : 0;
-        if (!(ARG(1) & 2)) { me->serial++; me->polls = 0; }
+        if (!(ARG(1) & 2)) { do me->serial = __atomic_add_fetch(&query_serial, 1, __ATOMIC_RELAXED); while (!me->serial); me->polls = 0; }
         p[2] = me->serial; cmd_end();
     }
     RET(D3D_OK, 2);
 END
 M(qy_GetData, 4) ME(Query9, O9_QUERY)                  /* (data, size, flags) */
     if (me->type != 9 || !me->slot) { if (ARG(1) && ARG(2) >= 4) rt_w32(G_MEM, ARG(1), me->type == 9 ? 1000 : 1); RET(D3D_OK, 4); }
+    if (!me->serial) { if (ARG(1) && ARG(2) >= 4) rt_w32(G_MEM, ARG(1), 0); RET(D3D_OK, 4); }   /* never issued */
     volatile uint32_t *res = dsr_query_results();
     uint32_t serial = res ? __atomic_load_n(&res[DSR_QUERY_SLOTS + me->slot], __ATOMIC_ACQUIRE) : me->serial;
     if (serial == me->serial) me->last = res ? res[me->slot] : 1000;
