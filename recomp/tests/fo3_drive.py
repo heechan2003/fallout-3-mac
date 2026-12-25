@@ -67,7 +67,7 @@ def start(name, args):
     open(os.path.join(b, 'cmd'), 'w').close()
     env = dict(os.environ, DS_TEST='1', W32_AUDIO_MUTE='1', DS_NO_PORTMAP='1', DS_NO_DOWNLOADS='1', DS_EXIT_AFTER=str(secs), DS_RESOLUTION='1280x720',
                DS_SHOT_RAW='1', DS_CMDFILE=os.path.join(b, 'cmd'), DS_FRAME_TRACE=os.path.join(b, 'frames.csv')); env.update(extra)
-    game = os.environ.get('GAME', os.path.join(ROOT, 'game')); app = os.path.join(HERE, 'work/fo3/app/Fallout3Native')
+    game = os.environ.get('GAME', os.path.join(ROOT, 'game')); app = os.path.join(HERE, 'work', os.environ.get('FO3_WORK', 'fo3'), 'app/Fallout3Native')   # FO3_WORK=fo3b: another build
     with open(os.path.join(b, 'log.txt'), 'w') as log:
         rc = subprocess.run(['timeout', '-s', 'KILL', str(secs + 30), app, '--exe', os.path.join(HERE, 'work/fo3/Fallout3.exe'), '--game', game, '--data', data],
                             cwd=HERE, env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL).returncode

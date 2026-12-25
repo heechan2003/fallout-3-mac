@@ -149,26 +149,50 @@ IMPL(kernel32, GetCurrentThread) { RET(0xfffffffeu, 0); }
 IMPL(kernel32, GetCurrentThreadId) { RET(w32_tid(c), 0); }
 IMPL(kernel32, GetCurrentProcess) { RET(0xffffffffu, 0); }
 IMPL(kernel32, GetCurrentProcessId) { RET(0x40, 0); }
-static uint64_t tls_used; static pthread_mutex_t tls_lock = PTHREAD_MUTEX_INITIALIZER;
+int w32_teb_live(uint32_t k);                           /* loader.c */
+/* As on Windows: 64 slots in the TEB and 1024 more per thread; TlsFree gives a slot back, empty in every thread, for the
+ * next TlsAlloc. (Fallout 3 makes and frees slots with its lock-free maps, at each load among others.) */
+#define TLS_SLOTS 1088u
+static unsigned char tls_used[TLS_SLOTS]; static pthread_mutex_t tls_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t tls_more[MAX_THREADS][TLS_SLOTS - 64];
+static uint32_t *tls_slot(uint32_t teb, uint32_t k)
+{
+    return k < 64 ? (uint32_t *)(G_MEM + teb + 0xe10 + 4 * k) : &tls_more[(teb - TEB_BASE) / 0x2000][k - 64];
+}
+void w32_tls_thread_start(uint32_t teb) { memset(tls_more[(teb - TEB_BASE) / 0x2000], 0, sizeof tls_more[0]); }   /* (the TEB's own are cleared with it) */
 IMPL(kernel32, TlsAlloc)
 {
     pthread_mutex_lock(&tls_lock);
-    int k = 0; while (k < 64 && (tls_used >> k & 1)) k++;
-    if (k < 64) tls_used |= 1ull << k;
+    uint32_t k = 0; while (k < TLS_SLOTS && tls_used[k]) k++;
+    if (k < TLS_SLOTS) tls_used[k] = 1;
     pthread_mutex_unlock(&tls_lock);
-    RET(k < 64 ? (uint32_t)k : 0xffffffffu, 0);
+    if (k == TLS_SLOTS) { fprintf(stderr, "w32: TlsAlloc: all %u slots in use\n", TLS_SLOTS); w32_set_last_error(c, 259); RET(0xffffffffu, 0); }
+    RET(k, 0);
+}
+IMPL(kernel32, TlsFree)
+{
+    uint32_t k = ARG(0); int ok;
+    pthread_mutex_lock(&tls_lock);
+    ok = k < TLS_SLOTS && tls_used[k];
+    if (ok) {
+        for (uint32_t t = 0; t < MAX_THREADS; t++) if (w32_teb_live(t)) *tls_slot(TEB_BASE + t * 0x2000, k) = 0;
+        tls_used[k] = 0;
+    }
+    pthread_mutex_unlock(&tls_lock);
+    if (!ok) w32_set_last_error(c, 87);
+    RET(ok, 1);
 }
 IMPL(kernel32, TlsGetValue)
 {
     uint32_t k = ARG(0);
-    if (k >= 64) { w32_set_last_error(c, 87); RET(0, 1); }
-    w32_set_last_error(c, 0); RET(rt_r32(G_MEM, c->fs_base + 0xe10 + 4 * k), 1);
+    if (k >= TLS_SLOTS) { w32_set_last_error(c, 87); RET(0, 1); }
+    w32_set_last_error(c, 0); RET(*tls_slot(c->fs_base, k), 1);
 }
 IMPL(kernel32, TlsSetValue)
 {
     uint32_t k = ARG(0);
-    if (k >= 64) { w32_set_last_error(c, 87); RET(0, 2); }
-    rt_w32(G_MEM, c->fs_base + 0xe10 + 4 * k, ARG(1)); RET(1, 2);
+    if (k >= TLS_SLOTS) { w32_set_last_error(c, 87); RET(0, 2); }
+    *tls_slot(c->fs_base, k) = ARG(1); RET(1, 2);
 }
 
 /* ---- heaps and virtual memory ---- */

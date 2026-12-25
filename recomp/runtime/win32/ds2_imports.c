@@ -61,7 +61,6 @@ IMPL(kernel32, SystemTimeToTzSpecificLocalTime)        /* (tz ignored: this Mac'
     uint16_t v[8] = {(uint16_t)(l.tm_year + 1900), (uint16_t)(l.tm_mon + 1), (uint16_t)l.tm_wday, (uint16_t)l.tm_mday, (uint16_t)l.tm_hour, (uint16_t)l.tm_min, (uint16_t)l.tm_sec, rt_r16(G_MEM, in + 14)};
     memcpy(GP(out), v, 16); RET(1, 3);
 }
-IMPL(kernel32, TlsFree) { RET(1, 1); }
 int w32_file_fd(uint32_t h);
 static void filetime(uint32_t at, struct timespec ts)  /* Unix time -> FILETIME (100 ns since 1601) */
 {

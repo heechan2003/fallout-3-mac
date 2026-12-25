@@ -140,6 +140,8 @@ uint32_t w32_callback(Ctx *c, uint32_t fn, int nargs, const uint32_t *args)
 /* ---- threads: TEB with static TLS ---- */
 static uint32_t next_tid = 0x100, teb_tls[MAX_THREADS];
 static unsigned char teb_used[MAX_THREADS]; static pthread_mutex_t teb_lock = PTHREAD_MUTEX_INITIALIZER;
+int w32_teb_live(uint32_t k) { return k < MAX_THREADS && teb_used[k]; }
+void w32_tls_thread_start(uint32_t teb);                /* core.c */
 uint32_t w32_tid(Ctx *c) { return rt_r32(G_MEM, c->fs_base + 0x24); }
 void w32_set_last_error(Ctx *c, uint32_t e) { rt_w32(G_MEM, c->fs_base + 0x34, e); }
 uint32_t w32_new_thread_teb(uint32_t stack_lo, uint32_t stack_hi)
@@ -151,7 +153,7 @@ uint32_t w32_new_thread_teb(uint32_t stack_lo, uint32_t stack_hi)
     pthread_mutex_unlock(&teb_lock);
     if (k >= MAX_THREADS) return 0;
     uint32_t teb = TEB_BASE + k * 0x2000, tlsarr = teb + 0x1000;
-    memset(G_MEM + teb, 0, 0x2000);
+    memset(G_MEM + teb, 0, 0x2000); w32_tls_thread_start(teb);
     rt_w32(G_MEM, teb + 0x00, 0xffffffffu);          /* SEH chain end */
     rt_w32(G_MEM, teb + 0x04, stack_hi); rt_w32(G_MEM, teb + 0x08, stack_lo);
     rt_w32(G_MEM, teb + 0x18, teb);
