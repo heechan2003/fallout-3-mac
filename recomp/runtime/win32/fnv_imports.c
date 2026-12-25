@@ -1,6 +1,7 @@
 /* Windows functions Fallout: New Vegas imports beyond what the Dungeon Siege II port needed: INI files (the engine
  * reads every setting through GetPrivateProfileString), 64-bit file positions, shell and user32 odds and ends, and
  * "not available" answers for Steam/Galaxy, the console, common controls and XInput without a controller. */
+#include "edition.h"
 #include "w32.h"
 #include <sys/stat.h>
 #include <ctype.h>
@@ -174,7 +175,7 @@ IMPL(user32, EnumDisplayDevicesA)                     /* (device name, index, DI
     rt_w32(G_MEM, d + 164, 5);                             /* ATTACHED_TO_DESKTOP | PRIMARY_DEVICE */
     RET(1, 4);
 }
-IMPL(user32, GetClassNameA) { uint32_t b = ARG(1), n = ARG(2); if (!n) RET(0, 3); snprintf((char *)GP(b), n, "%s", "Fallout: New Vegas"); RET(strlen(GS(b)), 3); }
+IMPL(user32, GetClassNameA) { uint32_t b = ARG(1), n = ARG(2); if (!n) RET(0, 3); snprintf((char *)GP(b), n, "%s", DS2_TITLE); RET(strlen(GS(b)), 3); }
 IMPL(user32, SendInput) { RET(0, 3); }
 IMPL(user32, SwapMouseButton) { RET(0, 1); }
 IMPL(user32, UnhookWindowsHookEx) { RET(1, 1); }

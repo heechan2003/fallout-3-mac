@@ -218,6 +218,16 @@ int w32_load(const char *exe_path)
         uint32_t va = *(uint32_t *)(s + 12), vs = *(uint32_t *)(s + 8), rs = *(uint32_t *)(s + 16), ra = *(uint32_t *)(s + 20);
         memcpy(G_MEM + w32_image_base + va, d + ra, rs < vs ? rs : vs);
     }
+#ifdef FO3_EDITION
+    {   /* the Anniversary Patcher's entry stub (pushad; push "fose_1_7.dll"; call [LoadLibraryA]; popad; jmp entry): start at
+         * the original entry, as tools/pe.py unstub() does for the recompiler (FOSE is not supported) */
+        const uint8_t *e = G_MEM + w32_entry;
+        if (e[0] == 0x60 && e[1] == 0x68 && e[6] == 0xff && e[7] == 0x15 && e[12] == 0x61 && e[13] == 0xe9) {
+            uint32_t to = w32_entry + 18 + rt_r32(G_MEM, w32_entry + 14), name = rt_r32(G_MEM, w32_entry + 2);
+            if (name - w32_image_base < w32_image_size && !strncasecmp(GS(name), "fose", 4) && to - w32_image_base < w32_image_size) w32_entry = to;
+        }
+    }
+#endif
     /* imports: thunk k <-> rt_imptab[k] (the recompiled code calls imports by that index) */
     for (unsigned k = 0; k < rt_imptab_n && k < MAX_THUNKS; k++) {
         char dll[64]; const char *bang = strchr(rt_imptab[k].name, '!');

@@ -1,13 +1,25 @@
 /* Address-specific hooks and user-data names must follow the compiled executable. */
 #ifndef DS2_EDITION_H
 #define DS2_EDITION_H
+#if defined(FO3_EDITION) && !defined(FNV_EDITION)
+#error "FO3_EDITION is built together with FNV_EDITION (the same engine family)"
+#endif
 #ifdef FNV_EDITION
 /* Fallout: New Vegas (GOG 1.4.0.525): no Dungeon Siege hooks; the names below are what the host and registry use */
+#ifdef FO3_EDITION                                  /* Fallout 3 1.7.0.3 (Steam's exe through the Anniversary Patcher) */
+#define DS2_IMAGE_END 0x0136c000u
+#define DS2_TITLE "Fallout 3"
+#define DS2_DOCUMENTS "Fallout3"
+#define GAME_EXE "Fallout3.exe"
+#define BETHESDA_KEY "fallout3"
+#else
 #define DS2_IMAGE_END 0x01409000u
 #define DS2_TITLE "Fallout: New Vegas"
 #define DS2_DOCUMENTS "FalloutNV"
-#define DS2_INI "Fallout.ini"
 #define GAME_EXE "FalloutNV.exe"
+#define BETHESDA_KEY "falloutnv"
+#endif
+#define DS2_INI "Fallout.ini"
 #define DS2_LIGHT_LOOP 0xffffff00u
 #define DS2_LIGHT_AFTER 0xffffff01u
 #define DS2_LIGHT_ZERO 0u
@@ -49,7 +61,9 @@
 #ifndef GAME_EXE
 #define GAME_EXE "DungeonSiege.exe"
 #endif
-#ifdef FNV_EDITION
+#ifdef FO3_EDITION
+#define HOST_NAME "Fallout3Native"
+#elif defined(FNV_EDITION)
 #define HOST_NAME "FalloutNVNative"                 /* the app's executable: log lines and reports */
 #else
 #define HOST_NAME "DungeonSiegeNative"

@@ -531,7 +531,7 @@ static void mkdirs(const char *path) { char t[2048]; snprintf(t, sizeof t, "%s",
 static void fnv_prefs(const char *drive, const char *game)
 {
     char dir[1400], path[1500], src[1500];
-    snprintf(dir, sizeof dir, "%s/Users/player/Documents/My Games/FalloutNV", drive); mkdirs(dir);
+    snprintf(dir, sizeof dir, "%s/Users/player/Documents/My Games/" DS2_DOCUMENTS, drive); mkdirs(dir);
     snprintf(path, sizeof path, "%s/FalloutPrefs.ini", dir);
     int w = w32_screen_w, h = w32_screen_h; const char *res = getenv("DS_RESOLUTION");
     if (res && sscanf(res, "%dx%d", &w, &h) != 2) { w = w32_screen_w; h = w32_screen_h; res = NULL; }
@@ -562,7 +562,7 @@ static void fnv_havok(const char *drive, const char *game)
     if (fps <= 0) fps = NSScreen.mainScreen.maximumFramesPerSecond > 0 ? (double)NSScreen.mainScreen.maximumFramesPerSecond : 60;
     if (fps < 60) fps = 60;
     char dir[1400], path[1700] = {0}, src[1500];
-    snprintf(dir, sizeof dir, "%s/Users/player/Documents/My Games/FalloutNV", drive); mkdirs(dir);
+    snprintf(dir, sizeof dir, "%s/Users/player/Documents/My Games/" DS2_DOCUMENTS, drive); mkdirs(dir);
     DIR *d = opendir(dir); struct dirent *e;
     while (d && (e = readdir(d))) if (!strcasecmp(e->d_name, "Fallout.ini")) { snprintf(path, sizeof path, "%s/%s", dir, e->d_name); break; }
     if (d) closedir(d);
@@ -624,7 +624,7 @@ static void show_report_alert_plain(NSString *title, NSString *path)
     [NSApp activateIgnoringOtherApps:YES];
     if ([al runModal] == NSAlertFirstButtonReturn) [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:path]]];
 }
-#define CRASHLOG_GAME @"Fallout: New Vegas"
+#define CRASHLOG_GAME @DS2_TITLE
 #define CRASHLOG_REPO @"Joshspeakman/fallout-nv-mac"
 #define CRASHLOG_OPTIONS @[@"resolution", @"frameRate", @"notch", @"antialiasing", @"interfaceSize"]
 #include "crash_log.m"   /* the crash log (launcher option "Keep a crash log"): show_report_alert */

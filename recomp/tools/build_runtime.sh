@@ -15,13 +15,14 @@ queue_job() { PIDS+=("$!"); if [ "${#PIDS[@]}" -ge "$JOBS" ]; then wait_jobs; fi
 trap 'for pid in "${PIDS[@]:-}"; do [ -z "$pid" ] || wait "$pid" || true; done' EXIT
 python3 "$HERE/tools/gen_imptab.py" "$OUT/imptab.c" "$HERE"/runtime/win32/*.c
 # the edition (Fallout: New Vegas, or Dungeon Siege II and Broken World) by the executable in the build folder
-EXE="$OUT/DungeonSiege2.exe"; [[ -f "$OUT/FalloutNV.exe" ]] && EXE="$OUT/FalloutNV.exe"
+EXE="$OUT/DungeonSiege2.exe"; [[ -f "$OUT/FalloutNV.exe" ]] && EXE="$OUT/FalloutNV.exe"; [[ -f "$OUT/Fallout3.exe" ]] && EXE="$OUT/Fallout3.exe"
 EDITION_FLAGS=()
 if [[ -f "$EXE" ]]; then
   EDITION=$(PYTHONPATH="$HERE/tools" python3 -c 'import sys; from editions import identify; print(identify(sys.argv[1], prepared=True))' "$EXE" 2>/dev/null || echo gog)
   [[ "$EDITION" == broken-world ]] && EDITION_FLAGS=(-DDS2_BROKEN_WORLD)
   [[ "$EDITION" == fnv ]] && EDITION_FLAGS=(-DFNV_EDITION)
-  [[ "$EDITION" == fnv && "$(uname -m)" == arm64 ]] && EDITION_FLAGS+=(-DRT_TSO)       # as the lifted code (build_fnv.sh)
+  [[ "$EDITION" == fo3 ]] && EDITION_FLAGS=(-DFNV_EDITION -DFO3_EDITION)      # Fallout 3: the New Vegas profile with its own names
+  [[ "$EDITION" == fnv || "$EDITION" == fo3 ]] && [[ "$(uname -m)" == arm64 ]] && EDITION_FLAGS+=(-DRT_TSO)       # as the lifted code (build_fnv.sh)
 fi
 printf '%s\n' "${EDITION_FLAGS[@]:-}" > "$OUT/edition-flags.txt"
 # MojoShader (Direct3D 9 shader bytecode -> Metal for Fallout: New Vegas's own shaders, d3d9_shader.c): the Metal profile only

@@ -25,6 +25,17 @@ class PE:
                 nm = ('#%d' % (e & 0xffff)) if e & 0x80000000 else self.cstr(self.base + e + 2)
                 self.imports[self.base + iat + 4 * k] = dll + '!' + nm; k += 1
             o += 20
+        self.entry = self.unstub(self.entry)
+    def unstub(self, entry):
+        """The Fallout Anniversary Patcher points the entry at a stub in a section of its own that loads FOSE and jumps to
+        the original entry in .text. FOSE isn't supported, and only .text is recompiled: start at the original entry."""
+        t = self.section('.text')
+        if not t or t[1] <= entry < t[1] + t[2]: return entry
+        b = self.bytes_at(entry, 18)
+        if len(b) == 18 and b[:2] == b'\x60\x68' and b[6:8] == b'\xff\x15' and b[12:14] == b'\x61\xe9':
+            name, to = self.cstr(struct.unpack_from('<I', b, 2)[0]), (entry + 18 + struct.unpack_from('<i', b, 14)[0]) & 0xffffffff
+            if name.lower().startswith('fose') and t[1] <= to < t[1] + t[2]: return to
+        return entry
     def off(self, va):
         for n, sva, vs, ra, rs, fl in self.sections:
             if sva <= va < sva + max(vs, rs): return va - sva + ra if va - sva < rs else None
