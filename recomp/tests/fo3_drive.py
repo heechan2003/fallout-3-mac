@@ -25,12 +25,27 @@ def shot(name, label, wait=20):
             size = s
         time.sleep(0.3)
     return None
+def frames(name):
+    """(frames per second, draws per frame) for each second logged so far; the logged draw count is a running total"""
+    import re
+    v = [(int(m[1]), float(m[2]), int(m[3])) for m in re.finditer(r'frame (\d+) \(\d+x\d+\) ([\d.]+) fps; draws (\d+)', open(os.path.join(base(name), 'log.txt'), errors='replace').read())]
+    return [(b[1], (b[2] - a[2]) / max(b[0] - a[0], 1)) for a, b in zip(v, v[1:])]
+def loaded(name, limit=60):
+    """wait until the scene is drawn again after a loading screen: three seconds in a row with a steady, larger number of draws"""
+    time.sleep(4); end = time.time() + limit
+    while time.time() < end:
+        d = [x[1] for x in frames(name)[-3:]]
+        if len(d) == 3 and min(d) > 150 and max(d) < 1.15 * min(d): break
+        time.sleep(1)
+    time.sleep(1)
 def console(name, *cmds):
-    send(name, 'dik:41'); time.sleep(1.2)
+    is_open = False
     for c in cmds:
+        if not is_open: send(name, 'dik:41'); time.sleep(1.2); is_open = True
         send(name, 'ditype:' + c); time.sleep(0.6 + len(c) * 0.12)
         send(name, 'dik:28'); time.sleep(1.0)
-    send(name, 'dik:41'); time.sleep(0.8)
+        if c.split()[0].lower() in ('coc', 'cow', 'coe', 'load', 'loadgame'): loaded(name); is_open = False   # travelling closes the console
+    if is_open: send(name, 'dik:41'); time.sleep(0.8)
 def functions():
     seen = {}
     for u in json.load(open(UNITS))['units']:

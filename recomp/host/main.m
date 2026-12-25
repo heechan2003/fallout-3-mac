@@ -231,6 +231,10 @@ static const char *script_tick(uint32_t fno)       /* returns a screenshot path 
             int code = dik_code(a->x);
             if (fno == a->frame) { if (code >= 0) key_event((uint16_t)code, 1, 0); else w32_di_key(a->x, 1); }
             if (fno == a->frame + 15) { if (code >= 0) key_event((uint16_t)code, 0, 0); else w32_di_key(a->x, 0); }
+        } else if (!strcmp(a->kind, "dihold")) {          /* dihold:code,frames: dik with a chosen length (walking, sneaking) */
+            int code = dik_code(a->x);
+            if (fno == a->frame) { if (code >= 0) key_event((uint16_t)code, 1, 0); else w32_di_key(a->x, 1); }
+            if (fno == a->frame + (uint32_t)a->y) { if (code >= 0) key_event((uint16_t)code, 0, 0); else w32_di_key(a->x, 0); }
         } else if (!strcmp(a->kind, "dimove") && fno >= a->frame && fno < a->frame + 10) w32_di_mouse_move(a->x / 10, a->y / 10);   /* mickeys over 10 frames */
         else if (!strcmp(a->kind, "mmove") && fno >= a->frame && fno < a->frame + 10) { rel_motion(a->x / 10.0, a->y / 10.0); w32_di_mouse_move(a->x / 10, a->y / 10); }   /* as real motion: cursor, WM_MOUSEMOVE and DirectInput */
         else if (!strcmp(a->kind, "diclick")) {           /* diclick: the left button through DirectInput, held long enough for a game frame to see it */
@@ -583,6 +587,25 @@ static void fnv_havok(const char *drive, const char *game)
     fclose(in); fclose(out); rename(temp, path);
     fprintf(stderr, "%s: Havok step for %.0f fps (fMaxTime %.6f)\n", DS2_TITLE, fps, 1.0 / fps);
 }
+#ifdef FO3_EDITION
+/* The add-ons to load: the engine reads AppData\\Local\\Fallout3\\Plugins.txt, which the game's own launcher writes ("Data Files").
+ * Made once, naming the official add-ons that are installed; the player's own list is never changed. */
+static void fo3_plugins(const char *drive, const char *game)
+{
+    static const char *const esm[] = {"Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm"};
+    char dir[1400], path[1500], f[1600]; int n = 0;
+    snprintf(dir, sizeof dir, "%s/Users/player/AppData/Local/Fallout3", drive); mkdirs(dir);
+    snprintf(path, sizeof path, "%s/Plugins.txt", dir);
+    if (access(path, F_OK) == 0) return;
+    FILE *out = fopen(path, "w"); if (!out) return;
+    fputs("# This file is used to tell Fallout which data files to load.\r\n\r\n", out);
+    for (size_t k = 0; k < sizeof esm / sizeof *esm; k++) {
+        snprintf(f, sizeof f, "%s/Data/%s", game, esm[k]);
+        if (access(f, R_OK) == 0) { fprintf(out, "%s\r\n", esm[k]); n++; }
+    }
+    fclose(out); fprintf(stderr, "%s: Plugins.txt lists %d data files\n", DS2_TITLE, n);
+}
+#endif
 #endif
 
 static void type_text(NSString *text)
@@ -788,6 +811,9 @@ int main(int argc, char **argv)
 #ifdef FNV_EDITION
         if (!getenv("DSR_FPSCAP")) setenv("DSR_FPSCAP", "60", 1);   /* Gamebryo's physics and animation misbehave above 60 fps unless Havok's step follows (fnv_havok) */
         fnv_prefs(drive_c, game); fnv_havok(drive_c, game);
+#ifdef FO3_EDITION
+        fo3_plugins(drive_c, game);
+#endif
 #else
         ensure_resolution(drive_c);
 #endif
