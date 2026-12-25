@@ -54,7 +54,7 @@ typedef struct Buf9 { uint32_t g; int ref; Dev9 *dev; int index; uint32_t len, u
 typedef struct DElem { uint8_t stream, type, usage, uidx; uint16_t off, dst, size; } DElem;
 typedef struct Decl9 { uint32_t g; int ref; Dev9 *dev; DElem e[32]; int n; uint32_t raw, nraw, fvf; int ok; } Decl9;
 typedef struct Shader9 { uint32_t g; int ref; Dev9 *dev; int ps; uint32_t mem, len; } Shader9;
-typedef struct Query9 { uint32_t g; int ref; Dev9 *dev; uint32_t type, slot, serial, last, polls; } Query9;
+typedef struct Query9 { uint32_t g; int ref; Dev9 *dev; uint32_t type, slot, begun, serial, last, polls; } Query9;
 typedef struct RecEnt { uint8_t kind; uint32_t a, b; float m[16]; void *p; } RecEnt;
 enum { REC_RS, REC_TSS, REC_SS, REC_TEX, REC_XF, REC_FVF, REC_DECL, REC_VS, REC_PS, REC_VP, REC_MAT, REC_STREAM, REC_IND };
 typedef struct SB9 { uint32_t g; int ref; Dev9 *dev; RecEnt *e; int n, cap; } SB9;

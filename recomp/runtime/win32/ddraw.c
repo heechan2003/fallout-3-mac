@@ -86,17 +86,25 @@ typedef struct DDevice {
 } DDevice;
 enum { O_DD = 1, O_D3D, O_SURF, O_GAMMA, O_DEV, O_VB };
 typedef struct { int type; void *p; } Obj;
-static Obj objs[65536]; static uint32_t nobjs = 1;
+/* Released slots are reused only once OBJ_REUSE have been handed out, and the table grows past that when none is free:
+ * Windows has no limit, and the Fallout 3 engine leaks some 230 occlusion queries each time VATS opens (untouched pages
+ * of the table cost nothing) */
+#define OBJ_REUSE 65536u
+#ifndef OBJ_MAX
+#define OBJ_MAX (4u << 20)
+#endif
+static Obj objs[OBJ_MAX]; static uint32_t nobjs = 1;
 static pthread_mutex_t obj_lock = PTHREAD_MUTEX_INITIALIZER;
 uint32_t vt[64];                                /* guest vtable per interface type (d3d9.c uses types from 16) */
-static uint32_t free_slot[65536], nfree_slot;   /* released slots, reused only once all have been handed out */
+static uint32_t free_slot[OBJ_MAX], nfree_slot;
 uint32_t make_iface(int type, void *p)
 {
     pthread_mutex_lock(&obj_lock);
-    uint32_t k = nobjs < 65536 ? nobjs : nfree_slot ? free_slot[nfree_slot - 1] : 0;
+    int fresh = nobjs < OBJ_REUSE || (!nfree_slot && nobjs < OBJ_MAX);
+    uint32_t k = fresh ? nobjs : nfree_slot ? free_slot[nfree_slot - 1] : 0;
     uint32_t g = k ? heap_alloc(w32_process_heap, 8, 16) : 0;
     if (g) {
-        if (nobjs < 65536) nobjs++; else nfree_slot--;
+        if (fresh) nobjs++; else nfree_slot--;
         objs[k].type = type; objs[k].p = p;
         rt_w32(G_MEM, g, vt[type]); rt_w32(G_MEM, g + 4, k);
     }
@@ -107,13 +115,13 @@ void *obj(uint32_t g, int type)
 {
     if (!g) return 0;
     uint32_t k = rt_r32(G_MEM, g + 4);
-    return (k < 65536 && objs[k].type == type) ? objs[k].p : 0;
+    return (k < OBJ_MAX && objs[k].type == type) ? objs[k].p : 0;
 }
 void obj_drop(uint32_t g)                        /* an interface's object is gone */
 {
     uint32_t k = g ? rt_r32(G_MEM, g + 4) : 0;
     pthread_mutex_lock(&obj_lock);
-    if (k && k < 65536 && objs[k].type) { objs[k].type = 0; objs[k].p = 0; free_slot[nfree_slot++] = k; heap_free(w32_process_heap, g); }
+    if (k && k < OBJ_MAX && objs[k].type) { objs[k].type = 0; objs[k].p = 0; free_slot[nfree_slot++] = k; heap_free(w32_process_heap, g); }
     pthread_mutex_unlock(&obj_lock);
 }
 #define ME(T, ty) T *me = obj(ARG(0), ty); if (!me) { fprintf(stderr, "dsr: bad " #T " %08x\n", ARG(0)); RET(DDERR_INVALIDPARAMS, nargs_); }

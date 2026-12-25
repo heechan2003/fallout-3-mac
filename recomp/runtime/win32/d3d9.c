@@ -353,11 +353,10 @@ static uint32_t shader_len(uint32_t p)                  /* bytecode up to and in
 }
 
 /* ---- queries: the GPU is always done ---- */
-static uint8_t query_slot_used[DSR_QUERY_SLOTS]; static pthread_mutex_t query_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint32_t query_release(Query9 *q)
 {
     uint32_t r = (uint32_t)--q->ref;
-    if (!r) { pthread_mutex_lock(&query_lock); if (q->slot) query_slot_used[q->slot] = 0; pthread_mutex_unlock(&query_lock); obj_drop(q->g); free(q); }
+    if (!r) { obj_drop(q->g); free(q); }
     return r;
 }
 M(qy_QueryInterface, 3) ME(Query9, O9_QUERY) rt_w32(G_MEM, ARG(2), ARG(0)); me->ref++; RET(D3D_OK, 3); END
@@ -367,25 +366,34 @@ M(qy_GetDevice, 2) ME(Query9, O9_QUERY) rt_w32(G_MEM, ARG(1), me->dev->g); me->d
 M(qy_GetType, 1) ME(Query9, O9_QUERY) RET(me->type, 1); END
 M(qy_GetDataSize, 1) ME(Query9, O9_QUERY) RET(me->type == 8 ? 4 : me->type == 9 ? 4 : 0, 1); END
 /* occlusion queries (type 9) run on the GPU (DSR_QUERY): GetData is S_FALSE until the renderer has published the count
- * for the last End (serials are never reused: a slot still holds the result of the query that had it before); a game that spins on it gets the previous count after a while rather than waiting forever. Events
- * (type 8) and other types: done at once. */
-static uint32_t query_serial;
+ * for the last End; a game that spins on it gets the previous count after a while rather than waiting forever. Events
+ * (type 8) and other types: done at once.
+ * A result slot belongs to one Begin/End, handed out in turn, not to the query object: the game may keep (or leak, as
+ * VATS does) any number of queries. Serials are never reused, so a slot's older result is never taken for a new one; a
+ * query not read within DSR_QUERY_SLOTS - 1 later ones has lost its result and keeps its previous count. */
+static uint32_t query_turn, query_serial;
+static uint32_t query_slot(void) { return 1 + __atomic_fetch_add(&query_turn, 1, __ATOMIC_RELAXED) % (DSR_QUERY_SLOTS - 1); }
 volatile uint32_t *dsr_query_results(void);
 M(qy_Issue, 2) ME(Query9, O9_QUERY)                    /* (flags: D3DISSUE_END 1, D3DISSUE_BEGIN 2) */
-    if (me->type == 9 && me->slot) {
-        uint32_t *p = cmd_begin(DSR_QUERY, 12); p[0] = me->slot; p[1] = (ARG(1) & 2) ? 1 : 0;
-        if (!(ARG(1) & 2)) { do me->serial = __atomic_add_fetch(&query_serial, 1, __ATOMIC_RELAXED); while (!me->serial); me->polls = 0; }
+    if (me->type == 9) {
+        int begin = (ARG(1) & 2) != 0;
+        if (begin || !me->begun) me->begun = query_slot();
+        uint32_t *p = cmd_begin(DSR_QUERY, 12); p[0] = me->begun; p[1] = begin;
+        if (!begin) {
+            do me->serial = __atomic_add_fetch(&query_serial, 1, __ATOMIC_RELAXED); while (!me->serial);
+            me->slot = me->begun; me->begun = 0; me->polls = 0;
+        }
         p[2] = me->serial; cmd_end();
     }
     RET(D3D_OK, 2);
 END
 M(qy_GetData, 4) ME(Query9, O9_QUERY)                  /* (data, size, flags) */
-    if (me->type != 9 || !me->slot) { if (ARG(1) && ARG(2) >= 4) rt_w32(G_MEM, ARG(1), me->type == 9 ? 1000 : 1); RET(D3D_OK, 4); }
+    if (me->type != 9) { if (ARG(1) && ARG(2) >= 4) rt_w32(G_MEM, ARG(1), 1); RET(D3D_OK, 4); }
     if (!me->serial) { if (ARG(1) && ARG(2) >= 4) rt_w32(G_MEM, ARG(1), 0); RET(D3D_OK, 4); }   /* never issued */
     volatile uint32_t *res = dsr_query_results();
     uint32_t serial = res ? __atomic_load_n(&res[DSR_QUERY_SLOTS + me->slot], __ATOMIC_ACQUIRE) : me->serial;
     if (serial == me->serial) me->last = res ? res[me->slot] : 1000;
-    else if (++me->polls < 2000) RET(1 /* S_FALSE */, 4);
+    else if ((int32_t)(serial - me->serial) < 0 && ++me->polls < 2000) RET(1 /* S_FALSE */, 4);
     if (ARG(1) && ARG(2) >= 4) rt_w32(G_MEM, ARG(1), me->last);
     RET(D3D_OK, 4);
 END
@@ -1135,7 +1143,6 @@ M(dv_CreateQuery, 3) DEV_ME                            /* event (8) and occlusio
     uint32_t t = ARG(1); if (t != 8 && t != 9) RET(D3DERR_NOTAVAILABLE, 3);
     if (!ARG(2)) RET(D3D_OK, 3);
     Query9 *q = calloc(1, sizeof *q); q->ref = 1; q->dev = me; q->type = t; q->last = 1000;
-    if (t == 9) { pthread_mutex_lock(&query_lock); for (uint32_t k = 1; k < DSR_QUERY_SLOTS; k++) if (!query_slot_used[k]) { query_slot_used[k] = 1; q->slot = k; break; } pthread_mutex_unlock(&query_lock); }
     q->g = make_iface(O9_QUERY, q); rt_w32(G_MEM, ARG(2), q->g); RET(D3D_OK, 3);
 END
 
