@@ -7,9 +7,13 @@
 
 #define CRASHLOG_KEY @"crashLog"
 #define CRASHLOG_TOGGLE @"Keep a crash log"
+#ifdef FO3_EDITION
+#define CRASHLOG_CAPTION @"If the game stops unexpectedly, a short log is saved and shown to you. It stays on this Mac."
+#else
 #define CRASHLOG_CAPTION @"If the game stops unexpectedly, a short log is saved and shown to you, with a button to send it as a report. " \
     "It holds the game and its version, the error and where it stopped, your macOS version and Mac model. Nothing personal is " \
     "collected: no name, no files, no game media. Nothing is sent unless you press Send report."
+#endif
 
 /* The launcher's row: two choices, the first (on) the default. */
 static inline NSArray<NSDictionary *> *crashlog_choices(void)

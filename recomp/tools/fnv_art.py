@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """fnv_art.py <game folder> <out folder> [--store]: the launch window's art from the player's own Fallout: New Vegas
-archives (the main menu's title and the loading screen's desk), decoded from DDS (DXT1/3/5 or 32-bit) to title.png and
+archives, or with --fo3 Fallout 3's (the main menu's title and the loading screen's desk), decoded from DDS (DXT1/3/5 or 32-bit) to title.png and
 backdrop.png; the backdrop's slides (scene-<n>.jpg: the roadside billboards of the loading screens, the endings' slides,
 frames of the intro with ffmpeg), the portrait (portrait.jpg: the Courier walking off down the road) and the add-ons'
 cards (card-<id>.jpg), converted with macOS's own sips. With --store, Steam's logo and screenshots (store-*.jpg/png) and
@@ -116,6 +116,10 @@ SLIDES = [('loading\\loading_billboard04.dds', 0), ('endgame\\endscrn_cr10.dds',
 PORTRAIT = 'endgame\\endscrn_wn01.dds'
 CARDS = {'dm': 'nvdlc01\\interface\\endgame\\nvdlc01_eg_finale.dds', 'hh': 'nvdlc02\\interface\\endgame\\nvdlc02_endingslide_joshua.dds',
          'owb': 'nvdlc03\\interface\\endgame\\nvdlc03_endingslide_dome.dds', 'lr': 'nvdlc04\\interface\\endgame\\nvdlc04_endingslide_enddividevista.dds'}
+FO3_SLIDES = [('loading\\%s.dds' % n, 0) for n in ('loading_vaultad01', 'loading_capitalpost01', 'loading_sugarbombs01', 'loading_paradise01', 'loading_radking01',
+    'loading_cosmos01', 'loading_warbonds01', 'loading_museumtech01', 'loading_freddyfear01', 'loading_superduper01', 'loading_abraxo01', 'loading_hubris')]
+FO3_DESK = 'textures\\interface\\main\\main_background.dds'
+FO3_CARDS = {'oa': 'loading\\dlcanchloading_china01.dds', 'pl': 'dlc04\\interface\\loading\\dlc04loadingscreen01.dds'}   # the others have no picture of their own
 STEAM = 'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/22380/'
 STORE = {'box-front.jpg': 'https://images.launchbox-app.com/4664d3a6-c0e2-4a58-8f6e-6b3839dc3212.jpg',   # LaunchBox: the box's front, 1600x2366
          'keyart.jpg': 'https://images.launchbox-app.com/f843b0c3-d478-4d8f-be3c-7c9185fca50c.jpg',      # and the key art whole, 3840x2160
@@ -133,7 +137,7 @@ def pictures(game, out):
     sips, ffmpeg = tool('sips'), tool('ffmpeg')
     if not sips: return
     data = os.path.join(game, 'Data')
-    full = lambda p: ('textures\\interface\\' + p if not p.startswith('nvdlc') else 'textures\\' + p).lower()
+    full = lambda p: ('textures\\interface\\' + p if not p.startswith(('nvdlc', 'dlc04')) else 'textures\\' + p).lower()
     wanted = {full(p) for p, _ in SLIDES if not p.startswith('intro:')} | {full(PORTRAIT)} | {full(p) for p in CARDS.values()}
     found = {}
     for bsa in sorted(os.listdir(data)):
@@ -196,6 +200,7 @@ def main(game, out):
 
 if __name__ == '__main__':
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    if '--fo3' in sys.argv: SLIDES, PORTRAIT, CARDS, DESK = FO3_SLIDES, 'loading\\loading_bos.dds', FO3_CARDS, FO3_DESK; sys.argv = [a for a in sys.argv if a != '--store']   # nothing downloaded
     if args[0] != '-': main(args[0], args[1])
     else: os.makedirs(args[1], exist_ok=True)
     if '--store' in sys.argv: store(args[1])

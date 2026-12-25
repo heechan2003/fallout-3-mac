@@ -29,6 +29,15 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include "crash_log.h"
+#ifdef FO3_EDITION
+#define LAUNCH_PLACE @"THE CAPITAL WASTELAND"
+#define LAUNCH_MAKER @"BETHESDA GAME STUDIOS  ·  2008"
+#define LAUNCH_BLURB @"Raised underground in Vault 101, the Lone Wanderer steps out into the Capital Wasteland to find a missing father."
+#else
+#define LAUNCH_PLACE @"THE MOJAVE WASTELAND"
+#define LAUNCH_MAKER @"OBSIDIAN ENTERTAINMENT  ·  2010"
+#define LAUNCH_BLURB @"Shot and left in a shallow grave, the Courier walks into the Mojave after the man in the checkered coat."
+#endif
 
 // ---------------------------------------------------------------- reading textures from a tank (.dsres) archive
 static NSData *tank_read(NSString *tankPath, NSString *want)
@@ -362,7 +371,12 @@ static NSShadow *drop(CGFloat blur, CGFloat a) { NSShadow *sh = [NSShadow new]; 
 - (void)drawTitle:(NSRect)r
 {
     /* "NEW VEGAS" when the game's title isn't there: brushed silver letters, a copper rim, a dark drop shadow */
-    NSString *t = @"NEW VEGAS"; NSFont *f = cp(60, YES);
+#ifdef FO3_EDITION
+    NSString *t = @"FALLOUT 3";
+#else
+    NSString *t = @"NEW VEGAS";
+#endif
+    NSFont *f = cp(60, YES);
     NSDictionary *at = @{NSFontAttributeName: f, NSKernAttributeName: @3};
     NSSize sz = [t sizeWithAttributes:at]; NSPoint o = NSMakePoint(NSMidX(r) - sz.width / 2, NSMidY(r) - sz.height / 2 - 2);
     NSShadow *sh = [NSShadow new]; sh.shadowColor = [NSColor colorWithWhite:0 alpha:0.85]; sh.shadowOffset = NSMakeSize(0, -3); sh.shadowBlurRadius = 5;
@@ -638,14 +652,14 @@ static int frames_drawn;   /* (DS_LAUNCHER_TIMING: frames a second, in the windo
         [[gold() colorWithAlphaComponent:0.85] setStroke];
         for (int k = 0; k < 4; k++) corner(NSMakePoint(k % 2 ? NSMaxX(in) - 6 : in.origin.x + 6, k / 2 ? NSMaxY(in) - 6 : in.origin.y + 6), k % 2 ? -1 : 1, k / 2 ? -1 : 1, 22, [gold() colorWithAlphaComponent:0.9]);
         rule(in.origin.x + 24, NSMaxX(in) - 24, NSMaxY(in) - 42, 0.85);
-        ktext(@"THE MOJAVE WASTELAND", cp(14, YES), parchment(), 3, NSMakePoint(NSMidX(in), NSMaxY(in) - 34), NSTextAlignmentCenter);
+        ktext(LAUNCH_PLACE, cp(14, YES), parchment(), 3, NSMakePoint(NSMidX(in), NSMaxY(in) - 34), NSTextAlignmentCenter);
     }
     /* under the title: the makers, the year, the tale */
     rule(60, 540, 190, 0.75);
     [NSGraphicsContext saveGraphicsState]; [sh set];
-    ktext(@"OBSIDIAN ENTERTAINMENT  ·  2010", cp(13, YES), gold(), 3, NSMakePoint(300, 200), NSTextAlignmentCenter);
+    ktext(LAUNCH_MAKER, cp(13, YES), gold(), 3, NSMakePoint(300, 200), NSTextAlignmentCenter);
     { NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new]; ps.alignment = NSTextAlignmentCenter; ps.lineSpacing = 3;
-      [@"Shot and left in a shallow grave, the Courier walks into the Mojave after the man in the checkered coat."
+      [LAUNCH_BLURB
           drawWithRect:NSMakeRect(66, 224, 468, 48) options:NSStringDrawingUsesLineFragmentOrigin
           attributes:@{NSFontAttributeName: book(15.5, YES), NSForegroundColorAttributeName: rgb(0.90, 0.85, 0.77, 0.96), NSParagraphStyleAttributeName: ps}]; }
     [NSGraphicsContext restoreGraphicsState];
@@ -1076,7 +1090,10 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
     DSRow *online = [DSRow new]; online.title = @"Online"; online.choices = cdkey_choice(data);
     __weak DSRow *wo = online;
     online.activate = ^{ if (cdkey_panel(data)) wo.choices = cdkey_choice(data); };
-#ifdef FNV_EDITION
+#ifdef FO3_EDITION
+    NSArray<DSRow *> *rows = notch_height() > 0 ? @[res, notch, fps, aa] : @[res, fps, aa];   /* (built locally: no updates to fetch) */
+    (void)wo;
+#elif defined(FNV_EDITION)
     NSArray<DSRow *> *rows = notch_height() > 0 ? @[res, notch, fps, aa, upd] : @[res, fps, aa, upd];   /* (no view distance, interface size, CD key or Test Lab) */
     (void)wo;
 #else
@@ -1084,7 +1101,12 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
 #endif
     DSRow *crashRow = [DSRow new]; crashRow.title = @"Crash Log"; crashRow.choices = crashlog_choices(); crashRow.index = crashlog_pref_on(saved) ? 0 : 1;
     DSSection *crashSec = [DSSection new]; crashSec.title = @"Crash Log"; crashSec.rows = @[crashRow]; crashSec.caption = CRASHLOG_CAPTION;
-    crashSec.summary = ^NSString * { return crashRow.index ? @"Off · No log is kept" : @"On · Nothing personal; sent only if you choose"; };
+    crashSec.summary = ^NSString * { 
+#ifdef FO3_EDITION
+        return crashRow.index ? @"Off · No log is kept" : @"On · Kept on this Mac only"; };
+#else
+        return crashRow.index ? @"Off · No log is kept" : @"On · Nothing personal; sent only if you choose"; };
+#endif
     DSLaunchView *v = [[DSLaunchView alloc] initWithFrame:NSMakeRect(0, 0, 980, 660)];
     {   /* a tile per setting (it changes when clicked; Updates and Online open theirs) */
         NSMutableArray *secs = [NSMutableArray array];
@@ -1151,9 +1173,17 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
         for (NSString *d in artDirs) { NSImage *i = [[NSImage alloc] initWithContentsOfFile:[d stringByAppendingPathComponent:name]]; if (i.size.width > 16) return i; }
         return nil;
     };
+#ifdef FO3_EDITION
+    NSArray *addonIds = @[@"oa", @"pitt", @"bs", @"pl", @"mz"], *addonEsm = @[@"Anchorage.esm", @"ThePitt.esm", @"BrokenSteel.esm", @"PointLookout.esm", @"Zeta.esm"];
+#else
     NSArray *addonIds = @[@"dm", @"hh", @"owb", @"lr"], *addonEsm = @[@"DeadMoney.esm", @"HonestHearts.esm", @"OldWorldBlues.esm", @"LonesomeRoad.esm"];
+#endif
     {   /* the add-ons the copy has */
+#ifdef FO3_EDITION
+        NSArray *titles = @[@"Anchorage", @"The Pitt", @"Broken Steel", @"Pt. Lookout", @"Zeta"];
+#else
         NSArray *titles = @[@"Dead Money", @"Honest Hearts", @"Old World Blues", @"Lonesome Road"];
+#endif
         NSMutableArray *ads = [NSMutableArray array];
         for (NSUInteger k = 0; k < titles.count; k++)
             [ads addObject:@{@"title": titles[k], @"have": @([NSFileManager.defaultManager fileExistsAtPath:[[@(game_dir) stringByAppendingPathComponent:@"Data"] stringByAppendingPathComponent:addonEsm[k]]])}];
@@ -1172,6 +1202,9 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
         NSImage *box = pic(@"box-front.jpg"), *cap = pic(@"store-portrait.jpg"), *fr = pic(@"portrait.jpg");
         if (box) { wv.portrait = ready(box, 900); wv.portraitFx = 0.55; wv.portraitFy = 1.0; wv.portraitZ = 1.104; }   /* the Ranger, from just under the box's logo (its top at 502..568 of 2366 as the zoom breathes) */
         else if (cap) { wv.portrait = ready(cap, 900); wv.portraitFx = 0.55; wv.portraitFy = 1.0; wv.portraitZ = 1.38; }   /* the Ranger (Steam's logo on the capsule cut off above) */
+#ifdef FO3_EDITION
+        else if (fr) { wv.portrait = ready(fr, 1400); wv.portraitFx = 0.36; wv.portraitFy = 0.36; wv.portraitZ = 1.25; }   /* the power armour poster, in the middle of its slide */
+#endif
         else if (fr) { wv.portrait = ready(fr, 1400); wv.portraitFx = 0.18; wv.portraitFy = 0.5; wv.portraitZ = 1.0; }   /* the Courier, on the left of the slide */
         else wv.portrait = desk;
         NSMutableArray *cards = [NSMutableArray array];
@@ -1186,6 +1219,9 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
                             @"store-shot-1.jpg": @"ss_62f8d0b006935ff6de7fe276f713e7d15e579bc9.1920x1080.jpg", @"store-shot-2.jpg": @"ss_ec8a28942fcb5cb15718f949ab81124932a5084d.1920x1080.jpg",
                             @"store-shot-3.jpg": @"ss_f703adcb9aa1d718a39288adf7d2e1b4dc0e568a.1920x1080.jpg", @"store-shot-4.jpg": @"ss_e05e3697347c076d3382188bcf883339cf6144d5.1920x1080.jpg"};
     BOOL (^fetchStore)(void) = ^BOOL {   /* Steam's (and LaunchBox's) art the folder lacks (an install made offline): fetched while the window shows */
+#ifdef FO3_EDITION
+        return NO;                                    /* only art from the player's own files: the store list above is New Vegas's */
+#endif
         if (getenv("DS_LAUNCHER_OFFLINE") || getenv("DS_NO_DOWNLOADS")) return NO;
         __block BOOL got = NO;
         [store enumerateKeysAndObjectsUsingBlock:^(NSString *name, NSString *file, BOOL *stop) {

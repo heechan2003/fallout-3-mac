@@ -649,6 +649,9 @@ static void show_report_alert_plain(NSString *title, NSString *path)
 }
 #define CRASHLOG_GAME @DS2_TITLE
 #define CRASHLOG_REPO @"Joshspeakman/fallout-nv-mac"
+#ifdef FO3_EDITION
+#define CRASHLOG_NO_SEND 1                     /* the report stays on this Mac: that project is New Vegas only */
+#endif
 #define CRASHLOG_OPTIONS @[@"resolution", @"frameRate", @"notch", @"antialiasing", @"interfaceSize"]
 #include "crash_log.m"   /* the crash log (launcher option "Keep a crash log"): show_report_alert */
 static void *game_thread(void *arg)

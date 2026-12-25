@@ -433,13 +433,19 @@ static NSWindow *crashlog_window(CrashLogPanel *p, NSString *heading, NSString *
     tv.editable = NO; tv.selectable = YES; tv.font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
     tv.textContainerInset = NSMakeSize(6, 6); tv.string = text; tv.autoresizingMask = NSViewWidthSizable; sv.documentView = tv;
     [v addSubview:sv];
+#ifndef CRASHLOG_NO_SEND
     [v addSubview:crashlog_label(@"Send report copies the whole report to your clipboard and opens a GitHub page with its start filled in: paste the rest there, read it, and choose whether to submit it. Nothing is sent before that.",
                                  [NSFont systemFontOfSize:11], NSColor.secondaryLabelColor, NSMakeRect(24, 64, W - 48, 32))];
+#endif
     [v addSubview:crashlog_button(@"Copy", p, @selector(copyText:), NSMakeRect(20, 16, 90, 32))];
     if (file) [v addSubview:crashlog_button(@"Show the file", p, @selector(showFile:), NSMakeRect(112, 16, 130, 32))];
     NSButton *close = crashlog_button(@"Close", p, @selector(close:), NSMakeRect(W - 268, 16, 100, 32)); close.keyEquivalent = @"\033";
+    
+    [v addSubview:close];
+#ifndef CRASHLOG_NO_SEND
     NSButton *send = crashlog_button(@"Send report…", p, @selector(send:), NSMakeRect(W - 166, 16, 146, 32)); send.keyEquivalent = @"\r";
-    [v addSubview:close]; [v addSubview:send];
+    [v addSubview:send];
+#endif
     return w;
 }
 static void crashlog_present_report(NSString *heading, NSString *text, NSString *start, NSString *file)
