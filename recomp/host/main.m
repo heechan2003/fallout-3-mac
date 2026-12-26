@@ -41,6 +41,9 @@ static const char *script_tick(uint32_t fno);
 static int test_mode;                  // DS_TEST=1: ordinary background window, never captures the mouse or takes focus
 #include "frame_trace.h"
 static DSFrameTrace frame_trace;       // DS_FRAME_TRACE=<file.csv>: every presented frame's timing, written when the game ends (the Linux port's format)
+static int present_hold;               // 1 while the window goes full screen: frames are drawn but not shown (enter_fullscreen)
+static _Atomic unsigned frames_sent;   // frames handed to macOS, and when it last put one on the display (picture_watch)
+static _Atomic double last_displayed;
 static int lab_mode;                   // DS_TEST_LAB=1: the game in an ordinary window beside the Test Lab's; a click captures the mouse, F12 releases it
 
 // ---------------------------------------------------------------- rendering
@@ -121,11 +124,12 @@ static void *render_thread(void *arg)
                         }
                     }
                     uint64_t t_ready = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-                    id<CAMetalDrawable> d = [layer nextDrawable];
+                    id<CAMetalDrawable> d = __atomic_load_n(&present_hold, __ATOMIC_ACQUIRE) ? nil : [layer nextDrawable];
                     id<MTLCommandBuffer> cb = d ? dsr_renderer_present_to(r, d.texture) : nil;
                     size_t ti = ds_trace_add(&frame_trace, t_ready, clock_gettime_nsec_np(CLOCK_UPTIME_RAW), 0, w, h);
                     if (cb) {
-                        [cb presentDrawable:d]; w32_crash_heartbeat(3);
+                        [d addPresentedHandler:^(id<MTLDrawable> x) { if (x.presentedTime > 0) last_displayed = CACurrentMediaTime(); }];   /* 0: dropped */
+                        frames_sent++; [cb presentDrawable:d]; w32_crash_heartbeat(3);
                         [cb addCompletedHandler:^(id<MTLCommandBuffer> c) { (void)c; __atomic_store_n(&H->frames_done, fno, __ATOMIC_RELEASE);
                             ds_trace_complete(&frame_trace, ti, clock_gettime_nsec_np(CLOCK_UPTIME_RAW)); }];
                         dsr_renderer_flush(r, 0);
@@ -438,7 +442,42 @@ static void capture(int on)
 /* The game runs in macOS full screen (a Space of its own), which is what turns on Game Mode (the CPU and GPU kept for
  * the game, Bluetooth latency halved) for an app that declares itself a game (install.sh: Info.plist). On a Mac with a
  * notch a full-screen window sits below the camera housing, so the screen size given to the game leaves that band out. */
-static void enter_fullscreen(void) { if (win && !(win.styleMask & NSWindowStyleMaskFullScreen)) [win toggleFullScreen:nil]; }
+/* Frames that reach the layer during that transition are dropped by macOS, and on one launch the screen then stayed
+ * black, the game running and its sound playing, until the player switched to another app and back. So nothing is shown
+ * until the window is in its Space (or could not get there; or, should AppKit say neither, after 4 s), and the view is
+ * put into the window afresh just before. */
+static void reattach_view(void)
+{
+    NSView *v = win.contentView; if (!v) return;
+    win.contentView = [NSView new]; win.contentView = v; [win makeFirstResponder:v];
+}
+static void release_present(const char *why)
+{
+    if (!__atomic_load_n(&present_hold, __ATOMIC_ACQUIRE)) return;
+    reattach_view(); last_displayed = CACurrentMediaTime();
+    __atomic_store_n(&present_hold, 0, __ATOMIC_RELEASE);
+    fprintf(stderr, HOST_NAME ": showing the picture (%s)\n", why); fflush(stderr);
+}
+/* Twice a second: the game sends frames to a full-screen window in front, but macOS has displayed none for 2 s. The view
+ * is put into the window again, up to 5 times in a row. */
+static void picture_watch(void)
+{
+    static unsigned sent; static int busy, tries; static double tried;
+    unsigned n = frames_sent; busy = n - sent >= 5 ? busy + 1 : 0; sent = n;      /* half-seconds in a row with frames sent */
+    double now = CACurrentMediaTime(), dark = now - last_displayed;
+    if (dark < 1) tries = 0;
+    if (busy < 4 || dark < 2 || now - tried < 2 || tries >= 5 || __atomic_load_n(&present_hold, __ATOMIC_ACQUIRE)) return;
+    if (!NSApp.active || !win.visible || !(win.styleMask & NSWindowStyleMaskFullScreen) || !(win.occlusionState & NSWindowOcclusionStateVisible)) return;
+    tried = now; tries++; reattach_view();
+    fprintf(stderr, HOST_NAME ": no frame displayed for %.1f s: view attached again (%d)\n", dark, tries); fflush(stderr);
+}
+static void enter_fullscreen(void)
+{
+    if (!win || (win.styleMask & NSWindowStyleMaskFullScreen)) return;
+    __atomic_store_n(&present_hold, 1, __ATOMIC_RELEASE);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ release_present("full screen not confirmed after 4 s"); });
+    [win toggleFullScreen:nil];
+}
 static void leave_fullscreen(void) { if (win && (win.styleMask & NSWindowStyleMaskFullScreen)) [win toggleFullScreen:nil]; }
 /* The game's window is presented once the app's activation has finished (activation is asynchronous: full screen or
  * the screen-sized window before it can land on another Space, out of sight), and only then does the launch window,
@@ -474,6 +513,7 @@ static void window_created(uint32_t hwnd, int x, int y, int w, int h, uint32_t s
         GameView *v = [[GameView alloc] initWithFrame:f]; v.wantsLayer = YES;
         win.contentView = v; [win makeFirstResponder:v];
         win.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
+        win.delegate = (id<NSWindowDelegate>)NSApp.delegate;
         if (!test_mode && !lab_mode) win.collectionBehavior |= NSWindowCollectionBehaviorMoveToActiveSpace;
         [win setLevel:NSNormalWindowLevel];
     });
@@ -638,8 +678,10 @@ static void type_text(NSString *text)
     }
 }
 
-@interface AppDelegate : NSObject <NSApplicationDelegate> @end
+@interface AppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate> @end
 @implementation AppDelegate
+- (void)windowDidEnterFullScreen:(NSNotification *)n { (void)n; release_present("full screen"); }
+- (void)windowDidFailToEnterFullScreen:(NSWindow *)w { (void)w; release_present("full screen refused"); }
 - (void)applicationDidBecomeActive:(NSNotification *)n { (void)n; dispatch_async(dispatch_get_main_queue(), ^{ finish_game_presentation(); }); if (win.visible && !lab_mode) capture(1); if (!test_mode) post(0x1c, 1, 0); }
 - (void)applicationDidResignActive:(NSNotification *)n { (void)n; capture(0); w32_di_release_all(); if (!test_mode) post(0x1c, 0, 0); }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)s { (void)s; ds_trace_save(&frame_trace); return NSTerminateNow; }
@@ -848,7 +890,7 @@ int main(int argc, char **argv)
         if (w32_prepare(exe, game, drive_c, overlay)) { fprintf(stderr, HOST_NAME ": cannot load %s\n", exe); return 1; }
         { void w32_lab_init(const char *); w32_lab_init(data); }      /* DS_TEST_LAB=1: the Test Lab's bridge (runtime/win32/test_lab.c) */
         if (!test_mode) report_from_last_session(data);
-        [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *tm) { (void)tm; w32_crash_heartbeat(2); }];   /* UI thread alive */
+        [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *tm) { (void)tm; w32_crash_heartbeat(2); if (!test_mode && !lab_mode) picture_watch(); }];   /* UI thread alive */
         if (test_mode && getenv("DS_CRASHTEST") && !strncmp(getenv("DS_CRASHTEST"), "uihang", 6))
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(atof(getenv("DS_CRASHTEST") + 7) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ sleep(14); });
 
