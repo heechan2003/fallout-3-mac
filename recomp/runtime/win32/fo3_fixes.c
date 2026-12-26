@@ -5,7 +5,12 @@
  * threads still run. An AudioLoadTask in their queue keeps a plain pointer to its sound, so a thread that takes one up
  * after that (Run), or the queue's own clean-up (Cancel), uses freed memory. Here the shutdown first waits for the
  * loads already running, and from then on Run and Cancel do nothing. If the audio system is started again, so are they.
- * Development: W32_AUDIOQUIT=0 keeps the original; W32_AUDIOLOAD_DELAY=<ms> before each load makes the crash likely. */
+ * Development: W32_AUDIOQUIT=0 keeps the original; W32_AUDIOLOAD_DELAY=<ms> before each load makes the crash likely.
+ *
+ * Crash when the VATS target's model is unloaded while VATS shows it (travelling by console with VATS open): the
+ * target's drawing (0x69ff10) leaves out dead targets, but its test for a loaded model (vtable +0x100) is always true,
+ * and IsolateBodyPart (0x69ecb0) then reads through a null Get3D(). For that one call of IsDead, a target without a
+ * model counts as dead, so it is not drawn. */
 #include "w32.h"
 #include "edition.h"
 #ifdef FO3_EDITION
@@ -35,10 +40,28 @@ static void load_run(Ctx *c)
     __atomic_sub_fetch(&running, 1, __ATOMIC_SEQ_CST);
 }
 static void load_cancel(Ctx *c) { if (__atomic_load_n(&closed, __ATOMIC_SEQ_CST)) c->esp += 12; else cancel0(c); }
+#define IS_DEAD        0x0070c940u                         /* every actor's vtable +0x22c; one argument, removed by the function */
+#define DRAW_IS_DEAD   0x0069ff48u                         /* the return address of the VATS target drawing's call */
+static GuestFn dead0;
+static int has_model(Ctx *c, uint32_t actor)               /* actor->Get3D() (vtable +0x1d0) != 0; the caller's registers are kept */
+{
+    GuestFn get = rt_lookup(rt_r32(G_MEM, rt_r32(G_MEM, actor) + 0x1d0)); if (!get) return 1;
+    Ctx saved = *c; c->ecx = actor; c->esp -= 4; rt_w32(G_MEM, c->esp, DRAW_IS_DEAD); get(c);
+    int r = c->eax != 0; *c = saved; return r;
+}
+static void is_dead(Ctx *c)
+{
+    if (rt_r32(G_MEM, c->esp) == DRAW_IS_DEAD && !has_model(c, c->ecx)) {
+        static int n; if (!n++) fprintf(stderr, "w32: VATS target without a model, not drawn\n");
+        c->eax = 1; c->esp += 8; return;
+    }
+    dead0(c);
+}
 static void load_run_original(Ctx *c) { usleep((useconds_t)load_delay * 1000); run0(c); }
 
 void fo3_fixes(void)                                       /* before the game's first instruction */
 {
+    if (!(dead0 = rt_lookup(IS_DEAD)) || !rt_replace(IS_DEAD, is_dead)) fprintf(stderr, "w32: the VATS target fix is not active\n");
     const char *off = getenv("W32_AUDIOQUIT"), *dl = getenv("W32_AUDIOLOAD_DELAY"); load_delay = dl ? atoi(dl) : 0;
     if (off && !strcmp(off, "0")) { if (load_delay && (run0 = rt_lookup(LOAD_RUN))) rt_replace(LOAD_RUN, load_run_original); return; }
     if (!(init0 = rt_lookup(AUDIO_INIT)) || !(shutdown0 = rt_lookup(AUDIO_SHUTDOWN)) || !(run0 = rt_lookup(LOAD_RUN)) || !(cancel0 = rt_lookup(LOAD_CANCEL)) ||
