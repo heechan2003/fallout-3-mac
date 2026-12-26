@@ -214,11 +214,38 @@ typedef struct { uint32_t base, size, pos, owned; } Mmio;
 static Mmio mmio[NMMIO]; static pthread_mutex_t mmio_lock = PTHREAD_MUTEX_INITIALIZER;
 static Mmio *mm_get(uint32_t h) { return h >= 1 && h <= NMMIO && mmio[h - 1].base ? &mmio[h - 1] : 0; }
 enum { MMIO_FINDCHUNK = 0x10, MMIO_FINDRIFF = 0x20, MMIO_FINDLIST = 0x40, FOURCC_RIFF = 0x46464952, FOURCC_LIST = 0x5453494c, FOURCC_MEM = 0x204d454d };
+/* A file behind the caller's I/O procedure (MMIOINFO.pIOProc): Fallout 3 reads its sound effects out of the .bsa archives
+ * this way, so opening the name on disk finds nothing. All of it is read here and the procedure's file closed. */
+static int mm_read_all(Ctx *c, uint32_t proc, uint32_t info, uint32_t name, uint32_t flags, uint32_t *base, uint32_t *size)
+{
+    enum { MMIOM_READ = 0, MMIOM_OPEN = 3, MMIOM_CLOSE = 4, STEP = 256 << 10 };
+    uint32_t st = heap_alloc(w32_process_heap, 8, 72), cap = STEP, n = 0, buf; if (!st) return 0;
+    memcpy(GP(st), GP(info), 72); rt_w32(G_MEM, st, flags);
+    uint32_t op[4] = {st, MMIOM_OPEN, name, 0};
+    if (w32_callback(c, proc, 4, op)) { heap_free(w32_process_heap, st); return 0; }
+    buf = heap_alloc(w32_process_heap, 0, cap);
+    while (buf) {
+        uint32_t rd[4] = {st, MMIOM_READ, buf + n, cap - n}, got = w32_callback(c, proc, 4, rd);
+        if (!got || got > cap - n) break;                                                   /* the end, or -1 */
+        n += got; if (n < cap) continue;
+        uint32_t more = cap <= 0x20000000u ? heap_alloc(w32_process_heap, 0, cap * 2) : 0;
+        if (more) memcpy(GP(more), GP(buf), n);
+        heap_free(w32_process_heap, buf); buf = more; cap *= 2;
+    }
+    uint32_t cl[4] = {st, MMIOM_CLOSE, 0, 0}; w32_callback(c, proc, 4, cl); heap_free(w32_process_heap, st);
+    if (buf && !n) { heap_free(w32_process_heap, buf); buf = 0; }
+    if (getenv("W32_AUDIOLOG")) fprintf(stderr, "mmio: %s: %u bytes read, its header says %u\n", GS(name), n, buf && n >= 8 ? rt_r32(G_MEM, buf + 4) + 8 : 0);
+    *base = buf; *size = n; return buf != 0;
+}
 IMPL(winmm, mmioOpenA)                                /* (file name, MMIOINFO *, flags): reading only */
 {
     uint32_t name = ARG(0), info = ARG(1), flags = ARG(2), base = 0, size = 0, owned = 0;
     if (flags & 3) { if (info) rt_w32(G_MEM, info + 12, 257); RET(0, 3); }                 /* write access: MMSYSERR_ERROR */
     if (info && rt_r32(G_MEM, info + 4) == FOURCC_MEM) { base = rt_r32(G_MEM, info + 24); size = rt_r32(G_MEM, info + 20); }
+    else if (info && rt_r32(G_MEM, info + 8)) {                                           /* the caller's own reader */
+        if (!mm_read_all(c, rt_r32(G_MEM, info + 8), info, name, flags, &base, &size)) { rt_w32(G_MEM, info + 12, 257); RET(0, 3); }
+        owned = 1;
+    }
     else if (name) {
         char host[2048]; struct stat st; FILE *f = 0;
         if (!w32_host_path(GS(name), host, sizeof host, 0) && !stat(host, &st)) f = fopen(host, "rb");
@@ -231,7 +258,8 @@ IMPL(winmm, mmioOpenA)                                /* (file name, MMIOINFO *,
     pthread_mutex_lock(&mmio_lock); uint32_t h = 0;
     for (int k = 0; k < NMMIO; k++) if (!mmio[k].base) { mmio[k] = (Mmio){base, size, 0, owned}; h = (uint32_t)k + 1; break; }
     pthread_mutex_unlock(&mmio_lock);
-    if (info) rt_w32(G_MEM, info + 12, 0);
+    if (!h) { static int w; if (!w++) fprintf(stderr, "w32: more than %d multimedia files open\n", NMMIO); if (owned) heap_free(w32_process_heap, base); }
+    if (info) rt_w32(G_MEM, info + 12, h ? 0 : 257);
     RET(h, 3);
 }
 IMPL(winmm, mmioClose)
