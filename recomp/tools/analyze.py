@@ -44,7 +44,7 @@ if _erva:
         _v = pe.u32(pe.base + pe.u32(_ed + 28) + 4 * _k)
         if _v and TLO <= pe.base + _v < THI: seeds.setdefault(pe.base + _v, 'export')
 OBS = os.path.join(os.path.dirname(os.path.abspath(sys.argv[2])), 'observed_targets.json')
-if os.path.exists(OBS):                      # indirect-branch targets observed at run time (tests/startup.py DISCOVER=)
+if os.path.exists(OBS):                      # indirect-branch targets observed at run time
     for v in json.load(open(OBS)): seeds.setdefault(v, 'observed')
 for name, sva, vs, ra, rs, fl in pe.sections:
     # every initialised data section that is not code (Bink keeps its blitter tables in BINKDATA)

@@ -2,7 +2,6 @@
 # build_runtime.sh <outdir> : compile the runtime + Win32 layer and link with the lifted objects into libgame.dylib
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"; OUT="$1"
-if [[ $(uname -s) == Linux ]]; then exec "$HERE/tools/build_linux.sh" "$OUT"; fi
 rm -rf "$OUT/obj/rt"; mkdir -p "$OUT/obj/rt"          # all of it is compiled again: no objects of files since renamed
 # Check every compiler status before linking; bound parallel work on macOS.
 PIDS=(); JOBS="${NATIVE_BUILD_JOBS:-6}"

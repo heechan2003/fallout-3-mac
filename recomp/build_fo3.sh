@@ -1,7 +1,7 @@
 #!/bin/bash
 # build_fo3.sh <Fallout3.exe> [outdir]
 # Recompile the user's own Fallout 3 1.7.0.3 Fallout3.exe (and binkw32.dll from its folder) into C and
-# link it with the native runtime (tools/build_runtime.sh: the SDL/OpenGL host on Linux). Everything generated stays
+# link it with the native runtime (tools/build_runtime.sh). Everything generated stays
 # local (work/ is git-ignored).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -25,7 +25,7 @@ echo "== analysis"
 sed -n '/^functions /p; /^decode failures:/p; /^jump tables /p; /^SEH:/p' "$OUT/analysis.log"
 echo "== lifting"
 "$PY" "$HERE/tools/lift.py" "$EXE" "$OUT/analysis.json" "$OUT" --game fo3 | grep -Ev '^unsupported: \{\}$'
-# the game's own DLLs, recompiled into the same image set (as build.sh does for Miles and Bink): Bink video and the
+# the game's own DLLs, recompiled into the same image set: Bink video and the
 # Ogg Vorbis decoder. Both Vorbis DLLs want 0x10000000, so libvorbisfile is lifted from a copy relocated to 0x11000000
 # (tools/rebase_pe.py); loader.c applies the same relocations to the original at run time.
 NIMP=$("$PY" -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["imports"]))' "$OUT/image.json")

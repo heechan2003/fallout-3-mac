@@ -73,8 +73,8 @@ python3 recomp/tests/runtime_regressions_macos.py                      # quick c
 
 `FO3_BUILD_JOBS` sets the number of parallel compile jobs (4 by default). `recomp/tests/fo3_drive.py` runs a scripted
 session and `recomp/tests/fo3_soak.py` a long tour. `recomp/README.md` explains the recompiler.
-`recomp/runtime/win32/fo3_fixes.c` has the fixes for faults in the game's own code. The
-Dungeon Siege II and Linux code that came with the recompiler is still here, but it is not used or tested for Fallout 3.
+`recomp/runtime/win32/fo3_fixes.c` has the fixes for faults in the game's own code. Many
+names in the shared code still start with `DS2_` or `DS_`: the recompiler was first written for Dungeon Siege II.
 
 ## Licence and credits
 

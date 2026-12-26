@@ -1,55 +1,28 @@
-# Recompiler: Dungeon Siege II as native code
+# How the recompiler works
 
-Static recompilation of the user's own GOG 2.3 `DungeonSiege2.exe` (and the Miles and Bink DLLs in its folder) into
-C, compiled for Apple Silicon or Linux x86-64. This describes the
-recompiler as it was written for that game; Fallout 3 uses the same one. The tables and shader notes below describe the upstream Mac implementation. Nothing derived from the game is committed: `build.sh` regenerates everything locally
-from the user's files. Installing and playing Fallout 3: [README](../README.md); plan and open work: [docs/PLAN.md](../docs/PLAN.md).
+It translates the player's own `Fallout3.exe`, and the Bink and Vorbis DLLs beside it, from x86 into C, which clang
+compiles for Apple Silicon. Nothing made from the game is committed: `build_fo3.sh` makes it all locally in `work/`.
+Installing and playing: [README](../README.md).
 
-```sh
-recomp/build.sh "/path/to/Dungeon Siege 2/DungeonSiege2.exe"   # -> recomp/work/full/libgame.dylib (about 10 minutes)
-recomp/tools/build_app.sh recomp/work/full
-recomp/run.sh "/path/to/Dungeon Siege 2"
-```
+The recompiler and runtime were first written for Dungeon Siege II and then extended for the Fallout engine, so many names
+still start with `DS2_` or `DS_`. The runtime also keeps parts that only Dungeon Siege II uses, such as the Test Lab, Miles
+sound and DirectPlay.
 
-## Status
+## Parts
 
-| Step | State |
+| Part | Where |
 |---|---|
-| Analysis (`tools/analyze.py`) | 85,833 functions, 97.1% of `.text`; 479 jump tables resolved, 73 bounded heuristically |
-| Lifter (`tools/lift.py`), runtime core (`runtime/`) | the whole executable and its DLLs compile and link (89,293 functions) |
-| Win32 layer (`runtime/win32`): loader, memory, heaps, threads, SEH, files, registry, USER32 (with timers), GDI, DbgHelp, WSOCK32 (`winsock.c`) | working |
-| Direct3D 9 (`d3d9.c`, `d3d9_fmt.c`) on the Metal renderer (`../src/renderer`), D3DX textures (`d3dx9.c`) | working: fixed function, and the game's HLSL effects compiled to Metal (`hlsl.c`, `d3dx9_fx.c`) |
-| Miles 6.6g (`mss32.dll` and its providers) and Bink, recompiled from the game folder; DirectSound over Core Audio | working |
-| App bundle, installer, launch window (`host/launcher.m`) | working |
-| Multiplayer (DirectPlay 8, GameSpy lobby on OpenSpy) | switched back on: the lobby works with an original CD key; hosting and joining untested (`../docs/MULTIPLAYER.md`) |
+| Analysis: finds the functions and jump tables | `tools/analyze.py` |
+| Lifter: x86 to C, one C function per original function; SSE and MMX | `tools/lift.py`, `tools/sse.py` |
+| Tables that join the game and its DLLs | `tools/link_tables.py`, `tools/rebase_pe.py` |
+| Runtime core | `runtime/rt.c`, `runtime/rt.h`, `runtime/rt_sse.h` |
+| The Windows functions the game uses | `runtime/win32/` |
+| Direct3D 9, with the game's own shaders translated to Metal by MojoShader | `runtime/win32/d3d9.c`, `d3d9_shader.c`, `../src/renderer/renderer.m` |
+| Fixes for faults in Fallout 3's own code | `runtime/win32/fo3_fixes.c` |
+| Mac app and launch window | `host/main.m`, `host/launcher.m` |
 
-The recompiled game runs without Wine or Rosetta: intro, menus, new hero, the campaign, saving and loading.
-
-Test mode: `DS_TEST=1` (background window, no mouse capture, no launch window), `W32_AUDIO_MUTE=1`,
-`DS_SCRIPT="@20:click:402,264;@30:shot:/tmp/a.png"` (scripted input in the game's display-mode coordinates; also
-`move`, `rclick`, `press`, `key`, `type`), `DS_RESOLUTION=WxH`. Logs: `D3D9_LOG=1|2` (Direct3D calls), `D3D9_FPS=1`,
-`W32_TRACE=<file>` (every Windows call), `W32_SEHLOG=1` (exceptions and the SEH chain), `W32_VMLOG=1`,
-`W32_REGLOG=1` (registry keys not found), `W32_AUDIOLOG=1`. Crash and hang reports go to `<data>/CrashReports`.
-
-Shader effects (`runtime/win32/hlsl.c`, `d3dx9_fx.c`; the game's Options → Video → Shaders, saved as `shaders = ...` in
-`Save/prefs.gas`): `DS2_SHADERS=0` turns them off (the Radeon 8500 identity, fixed function only). Development:
-`FX_PARAMLOG=1` (each parameter's first and first non-zero value), `FX_FOGLOG=1` (fog parameter changes),
-`FX_DUMP=n` (every parameter at the first n passes of each effect), `D3D9_TEXLOG=n` (texture binding during effect
-passes), `HLSL_MAGENTA=1` (effect pixels drawn magenta), `DSR_FXPATCH="old=>new||old=>new"` (text replaced in every
-effect program's Metal before compiling), `DSR_FXTEXLOG=n` (fog, alpha and textures at effect draws), `DSR_RTLOG=n`
-(render target changes and clears), `DSR_SHOWSURF=<surface id>` (that surface drawn in the screen's corner),
-`DSR_GLOWLOG=1` (draws into and out of effect render targets, which are shown in the screen's corner),
-`D3D9_FXSTATELOG=1` (states the game changes between an effect's Begin and End that the effect doesn't own).
-`D3D9_STATELOG=1` (each render and stage state value the game uses, once). `tests/hlsl_check.m` compiles every pass of
-`.fx` files with Metal (`HLSL_DUMP=<technique>` prints its source); `tests/fx_render_test.m <folder with the .fx files>`
-renders the game's pixel shaders with known inputs and checks their results (glow taps and weights, shadow blur, heat
-shimmer, Dot3, ice, specular, water, sampler slots, XRGB alpha).
-
-Native hot loops (`runtime/win32/native.c`, entered through `tools/lift.py` HOOKS and OVERRIDES): the vertex lighting
-of directional lights and the terrain's 3x3 vertex transform, bit-identical to the original. `DS2_NATIVE=0` runs the
-recompiled original instead, `DS2_NATIVE_CHECK=1` runs both and reports any difference, `DS2_NATIVE_PROF=1` prints
-the lighting loop's time. `DSR_CAPLOG=1` prints the game's work per frame that the automatic frame cadence (120/60) is
-chosen from.
+For Fallout 3 the analysis finds 87,370 functions and covers 94.9% of the code; 172 jump tables are not resolved, and stop
+the game with their address logged if they are ever reached.
 
 ## Execution model
 
@@ -60,23 +33,35 @@ chosen from.
   original reads them), so calling conventions, `this` pointers and stack-walking code behave as before.
 - **Flags:** lazy — flag-setting instructions record their operands; consumers (`jcc`, `setcc`, `adc`, `sahf` …)
   compute only the flags they need.
-- **x87:** eight doubles + TOP + control/status words, the precision model this game was measured to run with under
-  Rosetta: double arithmetic, float rounding at 32-bit stores, `fist(p)` honouring the rounding
+- **x87:** eight doubles + TOP + control/status words, double arithmetic, float rounding at 32-bit stores, `fist(p)` honouring the rounding
   mode. x87 register forms are decoded from the opcode bytes (Intel semantics), not from disassembler text.
 - **Indirect calls/jumps:** an address → function table; jump tables become `switch` statements; imports are dispatched
   through `rt_import` (IAT slots hold thunk addresses, so a call through a register still lands there).
 - Junk decodes (data read as code) and padding become `rt_unhandled()` traps.
 
-## Verification and known gaps
+- **Threads:** x86 orders memory more strictly than arm64 and the game's own locks rely on it, so guest memory accesses get
+  x86's ordering (`RT_TSO` in `runtime/rt.h`).
 
-The instruction-level harness (`tests/harness.py`, `tests/fuzz_insn.py`, `tests/test_slice.py`) comes from the
-Dungeon Siege 1 port, where every instruction form the game used was checked bit-for-bit against Unicorn; it has not
-been re-run on DS2's instruction mix yet. DS2 has been checked by playing: menus, hero creation, movies, the opening
-of the campaign, save/load, and a 6-minute random-input soak.
+## Tests
 
-- **SEH:** access violations and RaiseException go through the game's handlers. First touches of reserved archive
-  pages pass over C++ `catch(...)` frames (the game reads archives inside them); C++ catch continuations are not
-  implemented, and the game has not needed them so far.
-- **Indirect calls** to addresses outside the function table stop the game with the address logged (add it as a
-  seed in `work/observed_targets.json` and rebuild).
-- **x87 tag word** is not modelled; transcendentals use the host math library.
+```sh
+python3 tests/runtime_regressions_macos.py          # the runtime, with synthetic data
+.venv/bin/python tests/lift_flow_test.py            # the lifter, with synthetic code
+tests/fo3_drive.py                                  # a scripted game session (prints its commands)
+tests/fo3_soak.py <session> <minutes> [seed]        # a long tour in a running session
+```
+
+`tests/fuzz_insn.py` and `tests/fuzz_sse.py` compare translated instructions with an emulator.
+
+## Development switches
+
+`DS_TEST=1` runs in a background window without the launch window or mouse capture, and `W32_AUDIO_MUTE=1` mutes it.
+`DS_RESOLUTION=WxH` sets the size. Logs: `D3D9_LOG=1|2` (Direct3D calls), `D3D9_FPS=1`, `W32_TRACE=<file>` (every Windows
+call), `W32_SEHLOG=1` (exceptions), `W32_VMLOG=1`, `W32_REGLOG=1` (registry keys not found), `W32_AUDIOLOG=1` (sound level each
+second). Crash and hang reports go to `<data>/CrashReports`.
+
+## Known gaps
+
+- C++ exceptions that the game catches and continues from are not implemented.
+- The x87 tag word is not modelled, and transcendental functions use the host's maths library.
+- NaNs made by SSE maths come out positive instead of negative.

@@ -17,7 +17,7 @@ class Ctx(ctypes.Structure):
 SENTINEL = 0x00100000            # return address: a mapped page of int3
 STACK, STACK_SZ = 0x00200000, 0x00100000
 SCRATCH, SCRATCH_SZ = 0x10000000, 0x00100000
-EXE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'work', 'DungeonSiege.exe')   # the patched copy build.sh makes
+EXE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'work', 'fo3', 'Fallout3.exe')
 
 def f80_to_float(b):
     mant, se = struct.unpack('<QH', b[:10]); e = se & 0x7fff; s = -1.0 if se & 0x8000 else 1.0

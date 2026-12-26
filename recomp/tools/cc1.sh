@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# cc1.sh <outdir> <file.c> : compile one generated file (called in parallel by build.sh)
+# cc1.sh <outdir> <file.c> : compile one generated file (called in parallel by build_fo3.sh)
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 FLAGS=()
 if [[ -f "$1/compiler-flags.txt" ]]; then read -ra FLAGS < "$1/compiler-flags.txt"; fi

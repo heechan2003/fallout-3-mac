@@ -1,9 +1,8 @@
 #!/bin/bash
 # build_app.sh <outdir> : link the recompiled game, the runtime and the macOS host into an app executable
-# (run build.sh first). Produces <outdir>/app/DungeonSiegeNative with shaders.metal and dsr_snapshot.bin beside it.
+# (run build_fo3.sh first). Produces <outdir>/app/Fallout3Native with shaders.metal and dsr_snapshot.bin beside it.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"; ROOT="$(cd "$HERE/.." && pwd)"; OUT="$1"; APP="$OUT/app"
-if [[ $(uname -s) == Linux ]]; then exec "$HERE/tools/build_linux.sh" "$OUT"; fi
 mkdir -p "$APP" "$OUT/obj/host"
 BUILD="$(git -C "$HERE" describe --always --dirty 2>/dev/null || echo unknown)"
 EDITION_FLAGS=(); [[ -f "$OUT/edition-flags.txt" ]] && while read -r f; do [[ -n "$f" ]] && EDITION_FLAGS+=("$f"); done < "$OUT/edition-flags.txt"
