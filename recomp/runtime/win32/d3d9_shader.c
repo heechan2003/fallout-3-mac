@@ -250,6 +250,53 @@ static void create(Prog *p)
                          p->ps ? p->ps->g : 0, na, p->tf[0], p->ti[0], p->tb[0], p->tf[1], p->ti[1], p->tb[1]);
     free(ps); free(vs); MOJOSHADER_freeParseData(v); if (f) MOJOSHADER_freeParseData(f);
 }
+/* Compiling ahead: Metal takes about 0.1 s per shader the first time ever (macOS keeps the result for later sessions), and
+ * on first use that stops the picture, usually as something new turns into view. The game creates its shaders long
+ * before it draws with them, so each is translated and compiled from then on, by one low-priority thread; the renderer
+ * uses what is ready and compiles the rest itself, as before. The vertex shader's source also depends on the pixel shader
+ * when that reads outputs the vertex shader lacks (msl_vs): such pairs are still compiled on first use.
+ * D3D9_NO_AHEAD=1 turns this off. */
+#ifdef __APPLE__
+void (*w32_host_shader_ahead)(const char *src, int pixel);          /* the host's compiler; returns when done */
+typedef struct Ahead { struct Ahead *next; uint32_t len; int ps; unsigned char code[]; } Ahead;
+static Ahead *ahead_first, **ahead_end = &ahead_first; static pthread_mutex_t alock = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t acond = PTHREAD_COND_INITIALIZER;
+static void *ahead_thread(void *arg)
+{
+    (void)arg; pthread_setname_np("shaders ahead"); int n = 0, bad = 0; struct timespec t0 = {0}, t1;
+    for (;;) {
+        pthread_mutex_lock(&alock);
+        if (!ahead_first && n) {
+            clock_gettime(CLOCK_MONOTONIC, &t1);
+            fprintf(stderr, "d3d9: %d shaders compiled ahead in %.1f s%s\n", n, (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) / 1e9, bad ? " (some not translated)" : ""); n = bad = 0;
+        }
+        while (!ahead_first) pthread_cond_wait(&acond, &alock);
+        Ahead *a = ahead_first; if (!(ahead_first = a->next)) ahead_end = &ahead_first;
+        pthread_mutex_unlock(&alock);
+        if (!n++) clock_gettime(CLOCK_MONOTONIC, &t0);
+        const MOJOSHADER_parseData *pd = MOJOSHADER_parse(MOJOSHADER_PROFILE_METAL, a->ps ? "psmain" : "vsmain", a->code, a->len, 0, 0, 0, 0, 0, 0, 0);
+        if (pd->error_count) bad++;                                    /* create() reports it, if the shader is ever used */
+        else { char *src = a->ps ? msl_ps(pd->output) : msl_vs(pd->output, 0); w32_host_shader_ahead(src, a->ps); free(src); }
+        MOJOSHADER_freeParseData(pd); free(a);
+    }
+    return 0;
+}
+void d9_shader_ahead(Shader9 *s)
+{
+    static int on = -1; if (on < 0) on = w32_host_shader_ahead && !getenv("D3D9_NO_AHEAD");
+    Ahead *a = on ? malloc(sizeof *a + s->len) : 0; if (!a) return;
+    a->next = 0; a->len = s->len; a->ps = s->ps; memcpy(a->code, G_MEM + s->mem, s->len);
+    pthread_mutex_lock(&alock);
+    static int started;
+    if (!started) {
+        pthread_attr_t at; pthread_t t; pthread_attr_init(&at); pthread_attr_set_qos_class_np(&at, QOS_CLASS_UTILITY, 0); pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+        started = pthread_create(&t, &at, ahead_thread, 0) ? -1 : 1; pthread_attr_destroy(&at);
+    }
+    if (started > 0) { *ahead_end = a; ahead_end = &a->next; pthread_cond_signal(&acond); } else free(a);
+    pthread_mutex_unlock(&alock);
+}
+#else
+void d9_shader_ahead(Shader9 *s) { (void)s; }
+#endif
 /* the bound shaders' program, created on first use; 0 if they could not be translated */
 uint32_t d9_shader_program(Dev9 *d)
 {

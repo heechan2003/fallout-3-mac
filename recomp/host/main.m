@@ -32,6 +32,7 @@ extern uint8_t w32_keys[256];
 extern int w32_screen_w, w32_screen_h; extern double w32_screen_scale;
 extern void (*w32_host_window_created)(uint32_t, int, int, int, int, uint32_t);
 extern void (*w32_host_window_changed)(uint32_t, int, int, int, int, int);
+extern void (*w32_host_shader_ahead)(const char *src, int pixel);
 extern char dsr_snapshot_path[1024];
 
 static DsrShmHeader *H; static uint8_t *ring;
@@ -886,6 +887,7 @@ int main(int argc, char **argv)
         void *m = mmap(0, DSR_SHM_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
         H = m; ring = (uint8_t *)m + DSR_HEADER_SIZE; H->magic = DSR_SHM_MAGIC; H->version = 1;
         dsr_attach_consumer(H);
+        w32_host_shader_ahead = dsr_shader_ahead;
         w32_host_window_created = window_created; w32_host_window_changed = window_changed;
         if (w32_prepare(exe, game, drive_c, overlay)) { fprintf(stderr, HOST_NAME ": cannot load %s\n", exe); return 1; }
         { void w32_lab_init(const char *); w32_lab_init(data); }      /* DS_TEST_LAB=1: the Test Lab's bridge (runtime/win32/test_lab.c) */

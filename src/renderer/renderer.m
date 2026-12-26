@@ -2,6 +2,7 @@
 #import "renderer.h"
 #import <QuartzCore/QuartzCore.h>
 #include "../dsr/dsr_proto.h"
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -943,13 +944,32 @@ static void trace_cmd(DSRRenderer *r, uint32_t op, const uint32_t *p, uint32_t s
 typedef struct GP { __strong id<MTLFunction> vs, fs; uint32_t hash; int ok; uint8_t slot_reg[16]; uint16_t in_regs; uint8_t samp[16]; } GP;   /* slot_reg: register + 1; samp: 1 2D, 2 cube, 3 3D */
 static GP *gp_of(DSRRenderer *r, uint32_t id) { return id >= GP_BASE && id - GP_BASE < GP_MAX && r->gp ? &r->gp[id - GP_BASE] : NULL; }
 static uint32_t fnv1a(uint32_t h, const void *p, size_t n) { const uint8_t *b = p; for (size_t k = 0; k < n; k++) h = (h ^ b[k]) * 16777619u; return h; }
-static id<MTLFunction> msl_function(DSRRenderer *r, const char *src, NSString *name, uint32_t pid, const char *what)
+static MTLCompileOptions *msl_options(void)
 {
-    MTLCompileOptions *o = [MTLCompileOptions new]; NSError *err = nil;
+    MTLCompileOptions *o = [MTLCompileOptions new];
     if (@available(macOS 11.0, *)) o.preserveInvariance = YES;   /* the position is [[invariant]]: multi-pass lighting draws with depth EQUAL */
     if (@available(macOS 15.0, *)) o.mathMode = MTLMathModeSafe; else { _Pragma("clang diagnostic push") _Pragma("clang diagnostic ignored \"-Wdeprecated-declarations\"") o.fastMathEnabled = NO; _Pragma("clang diagnostic pop") }   /* Direct3D's arithmetic: no reassociation, NaN and infinity kept */
-    id<MTLLibrary> lib = [r->dev newLibraryWithSource:@(src) options:o error:&err];
-    id<MTLFunction> f = lib ? [lib newFunctionWithName:name] : nil;
+    return o;
+}
+/* Functions compiled ahead of their first use (dsr_shader_ahead, on another thread), by their source's hash */
+static NSMutableDictionary<NSNumber *, id<MTLFunction>> *ahead_fns; static pthread_mutex_t ahead_lock = PTHREAD_MUTEX_INITIALIZER;
+static NSNumber *msl_key(const char *src) { uint64_t h = 14695981039346656037ull; for (const uint8_t *b = (const uint8_t *)src; *b; b++) h = (h ^ *b) * 1099511628211ull; return @(h); }
+static id<MTLFunction> ahead_get(NSNumber *key) { pthread_mutex_lock(&ahead_lock); id<MTLFunction> f = ahead_fns[key]; pthread_mutex_unlock(&ahead_lock); return f; }
+void dsr_shader_ahead(const char *src, int pixel)
+{
+    @autoreleasepool {
+        static id<MTLDevice> dev; if (!dev) dev = MTLCreateSystemDefaultDevice();   /* (one calling thread) */
+        NSNumber *key = msl_key(src); if (ahead_get(key)) return;
+        id<MTLFunction> f = [[dev newLibraryWithSource:@(src) options:msl_options() error:nil] newFunctionWithName:pixel ? @"psmain" : @"vsmain"];
+        if (!f) return;                                                   /* msl_function reports it, if it is ever used */
+        pthread_mutex_lock(&ahead_lock); if (!ahead_fns) ahead_fns = [NSMutableDictionary new]; ahead_fns[key] = f; pthread_mutex_unlock(&ahead_lock);
+    }
+}
+static id<MTLFunction> msl_function(DSRRenderer *r, const char *src, NSString *name, uint32_t pid, const char *what)
+{
+    id<MTLFunction> f = ahead_get(msl_key(src)); if (f) return f;
+    NSError *err = nil; id<MTLLibrary> lib = [r->dev newLibraryWithSource:@(src) options:msl_options() error:&err];
+    f = lib ? [lib newFunctionWithName:name] : nil;
     if (!f) { static int n; if (n++ < 20) fprintf(stderr, "dsr: game shader %u (%s): %s\n", pid, what, err ? err.localizedDescription.UTF8String : "no entry point"); }
     return f;
 }

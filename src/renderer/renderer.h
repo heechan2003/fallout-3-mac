@@ -3,6 +3,8 @@
 #include <stdint.h>
 typedef struct DSRRenderer DSRRenderer;
 DSRRenderer *dsr_renderer_create(id<MTLDevice> dev);
+// Compile one of the game's shaders before its first use (any one thread; returns when done).
+void dsr_shader_ahead(const char *src, int pixel);
 // Consume one command; returns 1 when it was a PRESENT (frame boundary).
 int dsr_renderer_exec(DSRRenderer *r, uint32_t op, const uint8_t *payload, uint32_t size);
 // The texture last presented (gamma not yet applied), and the command buffer that produced it.

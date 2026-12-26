@@ -1072,7 +1072,7 @@ static uint32_t create_shader(Dev9 *d, int ps, uint32_t code, uint32_t out)
 {
     if (!code) return D3DERR_INVALIDCALL;
     Shader9 *s = calloc(1, sizeof *s); s->ref = 1; s->dev = d; s->ps = ps; s->len = shader_len(code); s->mem = gmem(s->len); memcpy(GP(s->mem), GP(code), s->len);
-    s->g = make_iface(ps ? O9_PS : O9_VS, s); rt_w32(G_MEM, out, s->g); return D3D_OK;
+    s->g = make_iface(ps ? O9_PS : O9_VS, s); rt_w32(G_MEM, out, s->g); d9_shader_ahead(s); return D3D_OK;
 }
 M(dv_CreateVertexShader, 3) DEV_ME RET(create_shader(me, 0, ARG(1), ARG(2)), 3); END
 M(dv_SetVertexShader, 2) DEV_ME

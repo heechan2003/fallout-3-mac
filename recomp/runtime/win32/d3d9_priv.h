@@ -88,6 +88,7 @@ void d9_surf_upload(Surf9 *s, uint32_t y0, uint32_t y1);
 uint32_t d9_shader_program(Dev9 *d);
 void d9_shader_consts(Dev9 *d, uint32_t id);
 void d9_shader_forget(Shader9 *s);
+void d9_shader_ahead(Shader9 *s);
 /* for the effect framework (d3dx9_fx.c) */
 void d9_set_rs(Dev9 *d, uint32_t s, uint32_t v);
 void d9_set_tss(Dev9 *d, uint32_t stage, uint32_t t, uint32_t v);
