@@ -2,8 +2,8 @@
 
 Static recompilation of the user's own GOG 2.3 `DungeonSiege2.exe` (and the Miles and Bink DLLs in its folder) into
 C, compiled for Apple Silicon or Linux x86-64. Linux build status and instructions are in the
-[root README](../README.md); the tables and shader notes below describe the upstream Mac implementation. Nothing derived from the game is committed: `build.sh` regenerates everything locally
-from the user's files. Installing and playing: [README](../README.md); plan and open work: [docs/PLAN.md](../docs/PLAN.md).
+[New Vegas README](../docs/FNV-README.md); the tables and shader notes below describe the upstream Mac implementation. Nothing derived from the game is committed: `build.sh` regenerates everything locally
+from the user's files. Installing and playing Fallout 3: [README](../README.md); plan and open work: [docs/PLAN.md](../docs/PLAN.md).
 
 ```sh
 recomp/build.sh "/path/to/Dungeon Siege 2/DungeonSiege2.exe"   # -> recomp/work/full/libgame.dylib (about 10 minutes)

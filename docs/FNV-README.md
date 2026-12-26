@@ -3,7 +3,7 @@
 Fallout: New Vegas, statically recompiled from your own copy into native code: arm64 with Metal on Apple Silicon Macs,
 x86-64 with OpenGL on Linux. No Wine, no Proton, no Rosetta, no emulator. It's built on the recompiler and Windows runtime of the
 [Dungeon Siege II Linux port](https://github.com/Joshspeakman/dungeon-siege-2-linux) (whose README is now
-[docs/DS2-LINUX-README.md](docs/DS2-LINUX-README.md)). Nothing from the game is in this repository: the build
+[DS2-LINUX-README.md](DS2-LINUX-README.md)). Nothing from the game is in this repository: the build
 regenerates everything locally from your files, and the game folder is only read.
 
 **State: playable, in testing (2026-10-07).** The recompiled GOG 1.4.0.525 executable runs the game from the intro
@@ -13,10 +13,10 @@ under Proton: both are given the same inputs and screenshots are taken at the sa
 
 | | |
 |---|---|
-| ![Goodsprings](docs/screenshots/goodsprings.jpg) | ![Pip-Boy](docs/screenshots/pipboy.jpg) |
-| ![Goodsprings General Store](docs/screenshots/general-store.jpg) | ![Lucky 38 penthouse](docs/screenshots/lucky38.jpg) |
+| ![Goodsprings](screenshots/goodsprings.jpg) | ![Pip-Boy](screenshots/pipboy.jpg) |
+| ![Goodsprings General Store](screenshots/general-store.jpg) | ![Lucky 38 penthouse](screenshots/lucky38.jpg) |
 
-![3440×1440 ultrawide](docs/screenshots/ultrawide-3440x1440.jpg)
+![3440×1440 ultrawide](screenshots/ultrawide-3440x1440.jpg)
 
 ## On the Mac
 
@@ -76,7 +76,7 @@ Tested on CachyOS with an RTX 3080 Ti:
 
 ## Launcher
 
-![Launcher](docs/screenshots/launcher.jpg)
+![Launcher](screenshots/launcher.jpg)
 
 The original game sets its graphics options in a separate launcher, and so does this port. The launcher reads the
 game's title and backdrop artwork from your own archives and offers:
@@ -101,7 +101,7 @@ In game, F11 toggles full screen and F12 releases the mouse.
   on Metal. The Strip sky remains a weather/exposure comparison to investigate in
   [issue #1](https://github.com/Joshspeakman/fallout-nv-macos/issues/1).
 
-The full status and the history of the fixes are in [docs/FNV-PORT.md](docs/FNV-PORT.md).
+The full status and the history of the fixes are in [FNV-PORT.md](FNV-PORT.md).
 
 ## Build and run (Linux)
 
