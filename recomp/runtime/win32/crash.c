@@ -230,6 +230,7 @@ const char *w32_crash_report(const char *kind, const char *reason, Ctx *c, uint3
     uint32_t mw = 0, mh = 0; dsr_mode_size(&mw, &mh);
     dprintf(fd, "SYSTEM\n  build %s; host %s (%s); %s, %.0f GB; screen %dx%d @%.0fx; game display mode %ux%u\n",
             build_id, os, osb, model, mem / 1073741824.0, w32_screen_w, w32_screen_h, w32_screen_scale, mw, mh);
+    { uint32_t used = 0, gap = 0; vm_usage(&used, &gap); dprintf(fd, "  game memory: %u MB taken, largest free piece %u MB\n", used >> 20, gap >> 20); }
     dprintf(fd, "  settings:");
     extern char **environ; int any = 0;
     for (char **e = environ; *e; e++) if (!strncmp(*e, "DS_", 3) || !strncmp(*e, "W32_", 4) || !strncmp(*e, "DSR_", 4)) { dprintf(fd, " %s", *e); any = 1; }

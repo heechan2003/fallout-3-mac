@@ -208,6 +208,19 @@ uint64_t vm_hash(void)       /* FNV-1a over all committed pages (harness state c
     pthread_mutex_unlock(&vm_lock);
     return h;
 }
+/* bytes of guest address space taken, and the largest piece left (what a long session can run out of) */
+void vm_usage(uint32_t *used, uint32_t *largest)
+{
+    uint64_t sum = 0, end = VM_LO, big = 0;
+    if (pthread_mutex_trylock(&vm_lock)) { *used = *largest = 0; return; }          /* (a crash report must not wait) */
+    for (int k = 0; k < nR; k++) {
+        uint64_t lo = R[k].base, hi = (lo + R[k].size + 0xffffu) & ~0xffffull;
+        sum += R[k].size; if (lo > end && lo - end > big) big = lo - end; if (hi > end) end = hi;
+    }
+    if (VM_HI > end && VM_HI - end > big) big = VM_HI - end;
+    pthread_mutex_unlock(&vm_lock);
+    *used = (uint32_t)sum; *largest = (uint32_t)big;
+}
 /* 0 = free, 1 = reserved (not committed), 2 = committed */
 int vm_page_state(uint32_t a)
 {

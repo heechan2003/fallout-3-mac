@@ -46,6 +46,7 @@ int      vm_query(uint32_t addr, uint32_t out);                       /* writes 
 void     vm_register(uint32_t base, uint32_t size, uint32_t type);   /* image, low area */
 int      vm_committed(uint32_t addr, uint32_t size);
 uint64_t vm_hash(void);
+void     vm_usage(uint32_t *used, uint32_t *largest);
 
 /* heaps */
 uint32_t heap_create(uint32_t initial, uint32_t max);

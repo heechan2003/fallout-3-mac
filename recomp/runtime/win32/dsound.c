@@ -14,7 +14,7 @@
 #include <stdatomic.h>
 
 enum { DS_OK = 0, DSERR_INVALIDPARAM = 0x80070057u, DSERR_NOINTERFACE = 0x80004002u, DSERR_UNSUPPORTED = 0x80004001u,
-       DSERR_GENERIC = 0x80004005u, DSBCAPS_PRIMARYBUFFER = 1, DSBPLAY_LOOPING = 1, DSBSTATUS_PLAYING = 1, DSBSTATUS_LOOPING = 4,
+       DSERR_GENERIC = 0x80004005u, DSERR_OUTOFMEMORY = 0x8007000eu, DSBCAPS_PRIMARYBUFFER = 1, DSBPLAY_LOOPING = 1, DSBSTATUS_PLAYING = 1, DSBSTATUS_LOOPING = 4,
        DSBLOCK_FROMWRITECURSOR = 1, DSBLOCK_ENTIREBUFFER = 2, OUT_RATE = 44100 };
 typedef struct Buf {
     int used, primary, refs; uint32_t obj, mem, size, flags;           /* guest object, guest ring, bytes */
@@ -72,6 +72,8 @@ static void render(void *u, void *buffer, uint32_t frames)
     if (frames > slice_max) slice_max = frames;
     for (int k = 0; k < NBUF; k++) {          /* secondaries play whether or not the primary was Play()ed: DirectSound runs it implicitly */
         Buf *b = &bufs[k]; if (!b->used || b->primary || !b->playing) continue;
+        pthread_mutex_lock(&lock);            /* the buffer stays allocated while it is mixed */
+        if (!b->used || !b->playing || !b->mem) { pthread_mutex_unlock(&lock); continue; }
         double gl, gr; gains3d(b, &gl, &gr);
         uint32_t nframes = b->size / b->align, pos = b->play / b->align; double step = (double)(b->freq ? b->freq : (uint32_t)b->rate) / OUT_RATE, fr = b->frac;
         static const char *dumpdir; static int dd_init; if (!dd_init) { dd_init = 1; dumpdir = getenv("W32_DSDUMP"); }
@@ -93,6 +95,7 @@ static void render(void *u, void *buffer, uint32_t frames)
             if (pos >= nframes) { if (b->looping) pos -= nframes; else { b->playing = 0; pos = 0; break; } }
         }
         b->frac = fr; b->play = pos * b->align;
+        pthread_mutex_unlock(&lock);
     }
     w32_audio_out(out, frames, OUT_RATE, 1);
     if (getenv("W32_AUDIO_MUTE")) memset(out, 0, frames * 8);
@@ -125,10 +128,20 @@ static void b_QueryInterface(Ctx *c)                   /* the buffer (8), its 3D
     RET(r ? DS_OK : DSERR_NOINTERFACE, 3);
 }
 static void b_AddRef(Ctx *c) { Buf *b = B(ARG(0)); RET(b ? ++b->refs : 0, 1); }
+/* the last reference is gone: the slot is free, and the samples too unless a duplicate still plays them */
+static void drop_buf(Buf *b)
+{
+    pthread_mutex_lock(&lock);
+    b->playing = 0; b->used = 0; if (b->dump) { fclose(b->dump); b->dump = 0; }
+    uint32_t mem = b->mem; b->mem = 0;
+    for (int k = 0; mem && k < NBUF; k++) if (bufs[k].used && bufs[k].mem == mem) mem = 0;
+    if (mem) heap_free(w32_process_heap, mem);
+    pthread_mutex_unlock(&lock);
+}
 static void b_Release(Ctx *c)
 {
     Buf *b = B(ARG(0)); if (!b) RET(0, 1);
-    int r = --b->refs; if (r <= 0) { b->playing = 0; if (b->dump) { fclose(b->dump); b->dump = 0; } pthread_mutex_lock(&lock); b->used = 0; pthread_mutex_unlock(&lock); LOG("release buffer\n"); }
+    int r = --b->refs; if (r <= 0) { drop_buf(b); LOG("release buffer\n"); }
     RET(r > 0 ? r : 0, 1);
 }
 static void b_GetCaps(Ctx *c)
@@ -222,6 +235,7 @@ static uint32_t new_buf(Buf **out)
     if (k == NBUF) { pthread_mutex_unlock(&lock); static int w; if (!w++) fprintf(stderr, "dsound: more than %d sound buffers\n", NBUF); return 0; }
     Buf *b = &bufs[k]; uint32_t keep = b->obj; memset(b, 0, sizeof *b); b->used = 1; b->refs = 1; b->mind = 1; b->maxd = 1e9f; set_gain(b);
     b->obj = keep ? keep : heap_alloc(w32_process_heap, 8, 24);           /* a slot's object is reused with it */
+    if (!b->obj) { b->used = 0; pthread_mutex_unlock(&lock); return 0; }
     for (uint32_t i = 0; i < 3; i++) rt_w32(G_MEM, b->obj + 8 * i + 4, (uint32_t)k);
     rt_w32(G_MEM, b->obj, vt_buf); rt_w32(G_MEM, b->obj + 8, vt_3d); rt_w32(G_MEM, b->obj + 16, vt_fx);
     pthread_mutex_unlock(&lock);
@@ -236,8 +250,9 @@ static void d_CreateSoundBuffer(Ctx *c)
     b->ch = 2; b->bits = 16; b->rate = 22050; b->align = 4;
     if (wfx) set_format(b, wfx);
     if (!b->primary) {
-        if (!wfx || bytes < 4) { b->used = 0; RET(DSERR_INVALIDPARAM, 4); }
+        if (!wfx || bytes < 4) { drop_buf(b); RET(DSERR_INVALIDPARAM, 4); }
         b->size = bytes / b->align * b->align; b->mem = heap_alloc(w32_process_heap, 8, b->size);
+        if (!b->mem) { static int w; if (!w++) fprintf(stderr, "dsound: no memory for a sound of %u bytes\n", b->size); drop_buf(b); RET(DSERR_OUTOFMEMORY, 4); }
         memset(GP(b->mem), b->bits == 8 ? 0x80 : 0, b->size);
     }
     LOG("CreateSoundBuffer flags %#x, %u bytes, %d Hz %d bits %d ch%s\n", fl, bytes, b->rate, b->bits, b->ch, b->primary ? " (primary)" : "");
@@ -254,7 +269,8 @@ static void d_DuplicateSoundBuffer(Ctx *c)             /* (original, duplicate *
 {
     Buf *o = B(ARG(1)); if (!o || o->primary) RET(DSERR_INVALIDPARAM, 3);
     Buf *b; uint32_t obj = new_buf(&b); if (!obj) RET(DSERR_GENERIC, 3);
-    b->flags = o->flags; b->is3d = o->is3d; b->ch = o->ch; b->bits = o->bits; b->rate = o->rate; b->align = o->align; b->size = o->size; b->mem = o->mem;
+    b->flags = o->flags; b->is3d = o->is3d; b->ch = o->ch; b->bits = o->bits; b->rate = o->rate; b->align = o->align; b->size = o->size;
+    pthread_mutex_lock(&lock); b->mem = o->mem; pthread_mutex_unlock(&lock);
     b->vol = o->vol; b->pan = o->pan; b->freq = o->freq; set_gain(b);
     rt_w32(G_MEM, ARG(2), obj); RET(DS_OK, 3);
 }
