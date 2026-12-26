@@ -259,7 +259,7 @@ static const char *script_tick(uint32_t fno)       /* returns a screenshot path 
             if (fno == a->frame) { w32_keys[a->x & 0xff] = 0x80; post(0x100, (uint32_t)a->x, 1); }
             if (fno == a->frame + (uint32_t)a->y) { w32_keys[a->x & 0xff] = 0; post(0x101, (uint32_t)a->x, 0xc0000001u); }
         } else if (!strcmp(a->kind, "dik")) {             /* dik:code: a key by its DirectInput code (set-1 scan code, extended +0x80) for 15
-                                                              frames, as a real key press: DirectInput and window messages (Fallout: New Vegas) */
+                                                              frames, as a real key press: DirectInput and window messages (Fallout 3) */
             int code = dik_code(a->x);
             if (fno == a->frame) { if (code >= 0) key_event((uint16_t)code, 1, 0); else w32_di_key(a->x, 1); }
             if (fno == a->frame + 15) { if (code >= 0) key_event((uint16_t)code, 0, 0); else w32_di_key(a->x, 0); }
@@ -398,7 +398,7 @@ static void di_motion(double dx, double dy)
     uint32_t mw, mh; dsr_mode_size(&mw, &mh);
     double s = fmax(mw / self.bounds.size.width, mh / self.bounds.size.height);
     rel_motion(e.deltaX * s, e.deltaY * s);
-    di_motion(e.deltaX, e.deltaY);                                    /* DirectInput (Fallout: New Vegas): the raw motion, in mickeys */
+    di_motion(e.deltaX, e.deltaY);                                    /* DirectInput (Fallout 3): the raw motion, in mickeys */
 }
 - (void)mouseMoved:(NSEvent *)e { [self moved:e]; }
 @end
@@ -614,12 +614,12 @@ static void ensure_resolution(const char *drive_c)
 }
 
 
-#ifdef FNV_EDITION
-/* Fallout: New Vegas (as the Linux host does): the first run makes FalloutPrefs.ini from the game's High preset, as its
+#ifdef FO3_EDITION
+/* Fallout 3: the first run makes FalloutPrefs.ini from the game's High preset, as its
  * own launcher does, at the display's size (DS_RESOLUTION to override), naming the adapter d3d9.c reports so the
  * engine doesn't run its launcher to redetect the card; the engine itself makes Fallout.ini from Fallout_default.ini */
 static void mkdirs(const char *path) { char t[2048]; snprintf(t, sizeof t, "%s", path); for (char *q = t + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(t, 0755); *q = '/'; } mkdir(t, 0755); }
-static void fnv_prefs(const char *drive, const char *game)
+static void fo3_prefs(const char *drive, const char *game)
 {
     char dir[1400], path[1500], src[1500];
     snprintf(dir, sizeof dir, "%s/Users/player/Documents/My Games/" DS2_DOCUMENTS, drive); mkdirs(dir);
@@ -647,7 +647,7 @@ static void fnv_prefs(const char *drive, const char *game)
 }
 /* Havok steps at most fMaxTime seconds per frame (Fallout_default.ini: 0.016, made for 60 fps); above that physics jitter
  * and objects fly, so Fallout.ini (the engine's copy; any case) gets 1 / the frame cap (unlimited: the display's rate) */
-static void fnv_havok(const char *drive, const char *game)
+static void fo3_havok(const char *drive, const char *game)
 {
     const char *cap = getenv("DSR_FPSCAP"); double fps = cap ? atof(cap) : 60;
     if (fps <= 0) fps = NSScreen.mainScreen.maximumFramesPerSecond > 0 ? (double)NSScreen.mainScreen.maximumFramesPerSecond : 60;
@@ -674,7 +674,6 @@ static void fnv_havok(const char *drive, const char *game)
     fclose(in); fclose(out); rename(temp, path);
     fprintf(stderr, "%s: Havok step for %.0f fps (fMaxTime %.6f)\n", DS2_TITLE, fps, 1.0 / fps);
 }
-#ifdef FO3_EDITION
 /* The add-ons to load: the engine reads AppData\\Local\\Fallout3\\Plugins.txt, which the game's own launcher writes ("Data Files").
  * Made once, naming the official add-ons that are installed; the player's own list is never changed. */
 static void fo3_plugins(const char *drive, const char *game)
@@ -692,7 +691,6 @@ static void fo3_plugins(const char *drive, const char *game)
     }
     fclose(out); fprintf(stderr, "%s: Plugins.txt lists %d data files\n", DS2_TITLE, n);
 }
-#endif
 #endif
 
 static void type_text(NSString *text)
@@ -738,9 +736,9 @@ static void show_report_alert_plain(NSString *title, NSString *path)
     if ([al runModal] == NSAlertFirstButtonReturn) [[NSWorkspace sharedWorkspace] activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:path]]];
 }
 #define CRASHLOG_GAME @DS2_TITLE
-#define CRASHLOG_REPO @"Joshspeakman/fallout-nv-mac"
+#define CRASHLOG_REPO @"Joshspeakman/dungeon-siege-2-macos"
 #ifdef FO3_EDITION
-#define CRASHLOG_NO_SEND 1                     /* the report stays on this Mac: that project is New Vegas only */
+#define CRASHLOG_NO_SEND 1                     /* the report stays on this Mac */
 #endif
 #define CRASHLOG_OPTIONS @[@"resolution", @"frameRate", @"notch", @"antialiasing", @"interfaceSize"]
 #include "crash_log.m"   /* the crash log (launcher option "Keep a crash log"): show_report_alert */
@@ -905,12 +903,10 @@ int main(int argc, char **argv)
         { void w32_registry_install(const char *); w32_registry_install(data); }   /* values the game's installer would have written */
         NSSetUncaughtExceptionHandler(on_objc_exception);
         test_mode = getenv("DS_TEST") && atoi(getenv("DS_TEST"));
-#ifdef FNV_EDITION
-        if (!getenv("DSR_FPSCAP")) setenv("DSR_FPSCAP", "60", 1);   /* Gamebryo's physics and animation misbehave above 60 fps unless Havok's step follows (fnv_havok) */
-        fnv_prefs(drive_c, game); fnv_havok(drive_c, game);
 #ifdef FO3_EDITION
+        if (!getenv("DSR_FPSCAP")) setenv("DSR_FPSCAP", "60", 1);   /* Gamebryo's physics and animation misbehave above 60 fps unless Havok's step follows (fo3_havok) */
+        fo3_prefs(drive_c, game); fo3_havok(drive_c, game);
         fo3_plugins(drive_c, game);
-#endif
 #else
         ensure_resolution(drive_c);
 #endif

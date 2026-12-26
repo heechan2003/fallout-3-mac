@@ -1,6 +1,6 @@
 /* mmioOpenA with the caller's own I/O procedure (MMIOINFO.pIOProc), as Fallout 3 opens every sound effect: the data comes
  * from the procedure, never from a file of that name; a refused open is an error; handles and memory are given back. */
-#include "../runtime/win32/fnv_imports.c"
+#include "../runtime/win32/fallout_imports.c"
 #include <assert.h>
 #include <sys/mman.h>
 uint8_t *G_MEM; int w32_protect_memory;

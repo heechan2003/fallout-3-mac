@@ -7,8 +7,7 @@ if [[ $(uname -s) == Linux ]]; then exec "$HERE/tools/build_linux.sh" "$OUT"; fi
 mkdir -p "$APP" "$OUT/obj/host"
 BUILD="$(git -C "$HERE" describe --always --dirty 2>/dev/null || echo unknown)"
 EDITION_FLAGS=(); [[ -f "$OUT/edition-flags.txt" ]] && while read -r f; do [[ -n "$f" ]] && EDITION_FLAGS+=("$f"); done < "$OUT/edition-flags.txt"
-NAME=DungeonSiegeNative; [[ " ${EDITION_FLAGS[*]:-} " == *" -DFNV_EDITION "* ]] && NAME=FalloutNVNative
-[[ " ${EDITION_FLAGS[*]:-} " == *" -DFO3_EDITION "* ]] && NAME=Fallout3Native
+NAME=DungeonSiegeNative; [[ " ${EDITION_FLAGS[*]:-} " == *" -DFO3_EDITION "* ]] && NAME=Fallout3Native
 clang -c -O2 -fobjc-arc -Wall -Wno-unused-function ${EDITION_FLAGS[@]+"${EDITION_FLAGS[@]}"} -I "$HERE/runtime" -DDS_BUILD="\"$BUILD\"" -o "$OUT/obj/host/main.o" "$HERE/host/main.m"
 clang -c -O2 -g -fobjc-arc -Wall -Wno-unused-function -o "$OUT/obj/host/renderer.o" "$ROOT/src/renderer/renderer.m"
 clang -c -O2 -fobjc-arc -Wall -Wno-unused-function ${EDITION_FLAGS[@]+"${EDITION_FLAGS[@]}"} -o "$OUT/obj/host/launcher.o" "$HERE/host/launcher.m"

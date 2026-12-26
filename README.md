@@ -4,9 +4,9 @@ Fallout 3, statically recompiled from your own copy into native arm64 code and d
 emulator. You need your own Steam copy of the game: no Fallout 3 files are in this repository, and the build makes
 everything on your Mac from your files.
 
-It is an adaptation of [fallout-nv-mac](https://github.com/Joshspeakman/fallout-nv-mac), the New Vegas port by
-Joshspeakman, which wrote the recompiler, the Windows layer and the Metal renderer. Its README is now
-[docs/FNV-README.md](docs/FNV-README.md).
+It is an adaptation of [fallout-nv-mac](https://github.com/Joshspeakman/fallout-nv-mac) by Joshspeakman, where the
+recompiler, the Windows layer and the Metal renderer come from. This repository builds Fallout 3 only; for New Vegas, use
+the original.
 
 **State: beta.** It has been played and tested on one Mac: an M1 MacBook Air with 8 GB, on macOS 27.2.1. Other Macs and
 macOS versions may work but are untested.
@@ -61,7 +61,7 @@ The main story and the add-ons' quests have not been played from start to finish
 
 When the game stops unexpectedly, a short report is saved in `~/Games/Fallout3Native/crash-logs` and shown to you. It
 stays on your Mac. Attach it to an issue here, with what you were doing. Please don't report Fallout 3 problems to the
-New Vegas project.
+original project.
 
 ## Development
 
@@ -73,8 +73,8 @@ python3 recomp/tests/runtime_regressions_macos.py                      # quick c
 
 `FO3_BUILD_JOBS` sets the number of parallel compile jobs (4 by default). `recomp/tests/fo3_drive.py` runs a scripted
 session and `recomp/tests/fo3_soak.py` a long tour. `recomp/README.md` explains the recompiler.
-`recomp/runtime/win32/fo3_fixes.c` has the fixes for faults in the game's own code. `install.sh` belongs to the New Vegas
-port.
+`recomp/runtime/win32/fo3_fixes.c` has the fixes for faults in the game's own code. The
+Dungeon Siege II and Linux code that came with the recompiler is still here, but it is not used or tested for Fallout 3.
 
 ## Licence and credits
 

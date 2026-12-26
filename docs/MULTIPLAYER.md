@@ -1,3 +1,5 @@
+> Kept from the project this one is based on. It is about Dungeon Siege II, and its `install.sh` is not in this repository.
+
 # Multiplayer
 
 Beta: in progress. Dungeon Siege II's multiplayer screens are switched

@@ -2,7 +2,7 @@
 # macOS Metal upload regression; no game files required.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-OUT=$(mktemp -d "${TMPDIR:-/tmp}/fnv-ring.XXXXXX")
+OUT=$(mktemp -d "${TMPDIR:-/tmp}/fo3-ring.XXXXXX")
 trap 'rm -rf "$OUT"' EXIT
 clang -O1 -g -fobjc-arc -fsanitize=address,undefined \
     -framework Metal -framework Foundation -framework QuartzCore \

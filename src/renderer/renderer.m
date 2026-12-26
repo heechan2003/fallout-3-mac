@@ -55,7 +55,7 @@ struct DSRRenderer {
     id<MTLBuffer> rb_buf; volatile uint32_t *rb_done;
     double present_ts;
     id<MTLRenderPipelineState> graph_pso; const float *g_a, *g_b; int g_ha, g_hb, g_on;
-    /* the game's own shader pairs (DSR_MSL_CREATE; Fallout: New Vegas): see "game shaders" below */
+    /* the game's own shader pairs (DSR_MSL_CREATE; Fallout 3): see "game shaders" below */
     struct GP *gp; uint32_t gp_cur; uint8_t vcb[8192], pcb[8192]; uint32_t vcb_len, pcb_len; float atest[4]; int32_t scissor[4];
     uint64_t gpso_k[4096]; id<MTLRenderPipelineState> gpso_v[4096]; int gpso_n;
     uint64_t gdso_k[256]; id<MTLDepthStencilState> gdso_v[256]; int gdso_n;
@@ -932,7 +932,7 @@ static void trace_cmd(DSRRenderer *r, uint32_t op, const uint32_t *p, uint32_t s
     }
 }
 /* ---- game shaders: the game's own vs/ps 1.1-3.0 pairs (DSR_MSL_CREATE, from runtime/win32/d3d9_shader.c), as Fallout:
- * New Vegas draws everything. MojoShader's Metal profile reads vertex inputs by register ([[attribute(register)]]),
+ * Fallout 3 draws everything. MojoShader's Metal profile reads vertex inputs by register ([[attribute(register)]]),
  * constants from buffer 0 (float4[], int4[], bool[] in that order), textures and samplers by sampler register; the
  * D3D9 layer's wrapping adds buffer 1 (vertex: pixel-centre offset; pixel: alpha test). Vertex buffers are the kept
  * buffers (DSR_VBUF_DATA) or the command's own float4 vertices; registers a draw doesn't supply read (0, 0, 0, 1).

@@ -10,7 +10,7 @@ from capstone import x86 as X
 from lift import Lifter, Unsupported, JUNK
 from harness import *
 WORK = os.path.join(ROOT, 'work', 'fuzz')
-EXE = os.environ.get('FUZZ_EXE', EXE)                         # another executable (e.g. FalloutNV.exe) and its analysis
+EXE = os.environ.get('FUZZ_EXE', EXE)                         # another executable (e.g. Fallout3.exe) and its analysis
 ANALYSIS = os.environ.get('FUZZ_ANALYSIS', os.path.join(ROOT, 'work', 'analysis.json'))
 SKIP = JUNK | {'jmp', 'call', 'ret', 'loop', 'loope', 'loopne', 'jecxz', 'rdtsc', 'nop', 'enter', 'fnstenv', 'fldenv',
                'fnsave', 'frstor', 'fbstp'}

@@ -1,15 +1,11 @@
-// The launch window: resolution, the notch, frame rate, antialiasing and updates, remembered in <data>/launcher.plist,
-// then Play. Dressed as the game is (Fallout: New Vegas): its loading screens' roadside billboards, its endings' slides
-// and its intro drifting and crossfading behind it, desert dust blowing across, the Strip's neon twinkling, the Courier
-// walking off down the road in a casino marquee whose bulbs chase round it, the game's own logo, the Pip-Boy's amber.
-// Art, each optional (<data>/art, else Contents/Resources/art; tools/fnv_art.py makes it at install from the player's
-// own archives and, with --store, Steam's; what is missing of Steam's is fetched here into <data>/art):
-//   title.png, backdrop.png   the main menu's title and the loading screen's desk (decoded from the archives)
-//   scene-<n>.jpg             billboards, endings' slides, the intro's frames: the backdrop's slides
-//   portrait.jpg              the Courier on the railway (an ending's slide); card-<dm|hh|owb|lr>.jpg the add-ons
-//   store-logo.png, store-shot-<n>.jpg   Steam's logo and screenshots; box-front.jpg, keyart.jpg   the box's front and the
-//   key art whole, large (LaunchBox's games database: Steam's capsule and hero are small); store-portrait.jpg and
-//   store-hero.jpg (Steam's, fetched by earlier builds) only stand in until those two are there
+// The launch window: resolution, the notch, frame rate and antialiasing, remembered in <data>/launcher.plist, then Play.
+// Behind it the game's loading-screen posters drift and crossfade, with dust blowing across; its own title, a framed
+// portrait, amber type and a card per add-on.
+// Art, each optional (<data>/art, else Contents/Resources/art; tools/fallout_art.py makes it at install from the player's
+// own archives):
+//   title.png, backdrop.png   the main menu's title and background
+//   scene-<n>.jpg             the loading screens' posters: the backdrop's slides
+//   portrait.jpg              the picture in the frame; card-<oa|pitt|bs|pl|mz>.jpg the add-ons
 // (The Dungeon Siege II editions this file still builds for read their look from Objects.ds2res instead.)
 // Nothing from the game is stored in this project; without any of it the window falls back to plain colours.
 // Development: DS_LAUNCHER_SHOT=<png> renders the window (twice its size) and returns (DS_LAUNCHER_FOCUS=<n> the keyboard
@@ -29,15 +25,9 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include "crash_log.h"
-#ifdef FO3_EDITION
 #define LAUNCH_PLACE @"THE CAPITAL WASTELAND"
 #define LAUNCH_MAKER @"BETHESDA GAME STUDIOS  ·  2008"
 #define LAUNCH_BLURB @"Raised underground in Vault 101, the Lone Wanderer steps out into the Capital Wasteland to find a missing father."
-#else
-#define LAUNCH_PLACE @"THE MOJAVE WASTELAND"
-#define LAUNCH_MAKER @"OBSIDIAN ENTERTAINMENT  ·  2010"
-#define LAUNCH_BLURB @"Shot and left in a shallow grave, the Courier walks into the Mojave after the man in the checkered coat."
-#endif
 
 // ---------------------------------------------------------------- reading textures from a tank (.dsres) archive
 static NSData *tank_read(NSString *tankPath, NSString *want)
@@ -122,15 +112,15 @@ static NSColor *rgb(double r, double g, double b, double a) { return [NSColor co
 static NSColor *gold(void) { return rgb(1.00, 0.71, 0.26, 1); }      /* the Pip-Boy's amber, as the menus are */
 static NSColor *parchment(void) { return rgb(0.97, 0.92, 0.82, 1); }
 static NSColor *dim(void) { return rgb(0.70, 0.62, 0.50, 1); }
-static NSColor *ember(double a) { return rgb(1.00, 0.55, 0.16, a); } /* the Mojave sun */
+static NSColor *ember(double a) { return rgb(1.00, 0.55, 0.16, a); } /* a low sun */
 static NSColor *blood(double a) { return rgb(0.40, 0.18, 0.06, a); } /* the desert's rust */
-static NSColor *neon(double a) { return rgb(1.00, 0.30, 0.42, a); }  /* the Strip's signs */
+static NSColor *neon(double a) { return rgb(1.00, 0.30, 0.42, a); }  /* neon signs */
 static NSFont *cp(CGFloat size, BOOL bold)                            /* the capitals: condensed Futura, as the signs and the menus */
 {
     NSFont *f = [NSFont fontWithName:bold ? @"Futura-CondensedExtraBold" : @"Futura-CondensedMedium" size:size * 1.12];
     return f ?: [NSFont systemFontOfSize:size weight:bold ? NSFontWeightSemibold : NSFontWeightRegular];
 }
-static NSFont *book(CGFloat size, BOOL italic)   /* the blurb and the notes: a typewriter, as the Courier's delivery note */
+static NSFont *book(CGFloat size, BOOL italic)   /* the blurb and the notes: a typewriter */
 {
     return [NSFont fontWithName:italic ? @"AmericanTypewriter" : @"AmericanTypewriter-Light" size:size * 0.95] ?: [NSFont systemFontOfSize:size];
 }
@@ -177,8 +167,8 @@ static NSImage *ready(NSImage *img, CGFloat maxw)
 
 // ---------------------------------------------------------------- the view
 /* The window, dressed as the game is: its loading screens' roadside billboards, its endings' slides and its intro
- * drifting and crossfading behind it, desert dust blowing across, the Strip's neon twinkling, the sun glowing behind the
- * Courier, framed in a casino marquee whose bulbs chase round it, its own logo, amber Pip-Boy type. A card per add-on
+ * drifting and crossfading behind it, dust blowing across, lights twinkling, the sun glowing behind the
+ * portrait, in a steel frame, its own logo, amber Pip-Boy type. A card per add-on
  * the copy has; each setting is a tile that changes when clicked (or opens, Updates). */
 @interface DSSection : NSObject
 @property NSString *title; @property NSArray<DSRow *> *rows; @property NSString *caption;   /* (caption: a paragraph under the rows) */
@@ -370,12 +360,8 @@ static CGFloat ktext(NSString *s, NSFont *f, NSColor *c, CGFloat kern, NSPoint a
 static NSShadow *drop(CGFloat blur, CGFloat a) { NSShadow *sh = [NSShadow new]; sh.shadowColor = [NSColor colorWithWhite:0 alpha:a]; sh.shadowOffset = NSMakeSize(0, -1.5); sh.shadowBlurRadius = blur; return sh; }
 - (void)drawTitle:(NSRect)r
 {
-    /* "NEW VEGAS" when the game's title isn't there: brushed silver letters, a copper rim, a dark drop shadow */
-#ifdef FO3_EDITION
+    /* "FALLOUT 3" when the game's title isn't there: brushed silver letters, a copper rim, a dark drop shadow */
     NSString *t = @"FALLOUT 3";
-#else
-    NSString *t = @"NEW VEGAS";
-#endif
     NSFont *f = cp(60, YES);
     NSDictionary *at = @{NSFontAttributeName: f, NSKernAttributeName: @3};
     NSSize sz = [t sizeWithAttributes:at]; NSPoint o = NSMakePoint(NSMidX(r) - sz.width / 2, NSMidY(r) - sz.height / 2 - 2);
@@ -576,7 +562,7 @@ static int frames_drawn;   /* (DS_LAUNCHER_TIMING: frames a second, in the windo
     /* the backdrop under the grade */
     fill_interp = NSImageInterpolationMedium; [self backdrop]; fill_interp = NSImageInterpolationHigh;
     [self.grade drawInRect:b fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:@{NSImageHintInterpolation: @(NSImageInterpolationLow)}];
-    /* dust clouds rolling across the Mojave, low and slow; the sun glowing behind the portrait and the title */
+    /* dust clouds rolling across the wasteland, low and slow; the sun glowing behind the portrait and the title */
     NSImage *mist = [self sprite:@"mist" colors:@[rgb(0.42, 0.32, 0.20, 1), rgb(0.36, 0.26, 0.16, 0.45), rgb(0.30, 0.22, 0.14, 0)]];
     for (int i = 0; i < 7; i++) {
         double sp = 0.5 + hash01(i * 3.1), y = H * (0.35 + 0.55 * hash01(i * 7.7)), r = 150 + 170 * hash01(i * 1.3);
@@ -587,7 +573,7 @@ static int frames_drawn;   /* (DS_LAUNCHER_TIMING: frames a second, in the windo
     NSRect pr = self.portraitRect; double flick = 0.5 + 0.3 * sin(T * 2.1) + 0.2 * sin(T * 5.3 + 1.3);
     draw_sprite(fire, NSMakePoint(NSMidX(pr), NSMaxY(pr) - 20), 380, 380, 0.22 + 0.10 * flick);
     draw_sprite(fire, NSMakePoint(NSMidX(self.titleBox), NSMidY(self.titleBox) + 6), 330, 110, 0.20 + 0.08 * sin(T * 1.3));
-    /* dust blowing across the desert, right to left, and the Strip's neon twinkling far off */
+    /* dust blowing across, right to left, and lights twinkling far off */
     NSImage *halo = [self sprite:@"halo" colors:@[neon(1), neon(0.3), rgb(0, 0, 0, 0)]];
     NSImage *glint = [self sprite:@"glint" colors:@[rgb(1.0, 0.92, 0.65, 1), rgb(0.95, 0.75, 0.35, 0.28), rgb(0, 0, 0, 0)]];
     for (int i = 0; i < 120; i++) {
@@ -610,19 +596,6 @@ static int frames_drawn;   /* (DS_LAUNCHER_TIMING: frames a second, in the windo
     NSString *sig = self.signature;
     if (!self.cache[@"ui"] || ![self.cache[@"uiSig"] isEqual:sig]) { self.cache[@"ui"] = offscreen(b.size, self.scale, ^{ [self drawStill]; }); self.cache[@"uiSig"] = sig; }
     [(NSImage *)self.cache[@"ui"] drawInRect:b fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-    if (self.open < 0) {   /* the marquee's bulbs, chasing round the frame (under an open group's panel: not drawn) */
-        NSImage *bulb = [self sprite:@"bulb" colors:@[rgb(1.0, 0.95, 0.75, 1), rgb(1.0, 0.70, 0.30, 0.45), rgb(0, 0, 0, 0)]];
-        NSRect m = NSInsetRect(pr, 6.5, 6.5); CGFloat per = 2 * (m.size.width + m.size.height); int nb = (int)(per / 18); int step = (int)floor(T * 7);
-        for (int k = 0; k < nb; k++) {
-            CGFloat d = per * k / nb; NSPoint c;
-            if (d < m.size.width) c = NSMakePoint(m.origin.x + d, m.origin.y);
-            else if ((d -= m.size.width) < m.size.height) c = NSMakePoint(NSMaxX(m), m.origin.y + d);
-            else if ((d -= m.size.height) < m.size.width) c = NSMakePoint(NSMaxX(m) - d, NSMaxY(m));
-            else c = NSMakePoint(m.origin.x, NSMaxY(m) - (d - m.size.width));
-            BOOL on = (k + step) % 3 != 0;
-            draw_sprite(bulb, c, on ? 9 : 5, on ? 9 : 5, on ? 0.95 : 0.35);
-        }
-    }
     /* Play: lit, its glow breathing */
     {
         NSRect p = self.playRect; BOOL lit = self.hover == HIT_PLAY || (self.keyed && self.open < 0 && self.focus == self.firstBottom + 3);
@@ -643,8 +616,8 @@ static int frames_drawn;   /* (DS_LAUNCHER_TIMING: frames a second, in the windo
         NSShadow *s2 = [NSShadow new]; s2.shadowColor = rgb(0, 0, 0, 0.85); s2.shadowBlurRadius = 18; s2.shadowOffset = NSMakeSize(0, -6); [s2 set];
         [rgb(0.07, 0.04, 0.03, 1) setFill]; NSRectFill(pr);
         [NSGraphicsContext restoreGraphicsState];
-        NSGradient *bez = [[NSGradient alloc] initWithColorsAndLocations:rgb(0.46, 0.10, 0.07, 1), 0.0, rgb(0.28, 0.05, 0.04, 1), 0.5, rgb(0.16, 0.03, 0.02, 1), 1.0, nil];
-        [bez drawInRect:pr angle:-70];                                 /* a casino marquee's lacquered red, chrome edged (the bulbs are live) */
+        NSGradient *bez = [[NSGradient alloc] initWithColorsAndLocations:rgb(0.36, 0.35, 0.31, 1), 0.0, rgb(0.20, 0.19, 0.17, 1), 0.5, rgb(0.11, 0.10, 0.09, 1), 1.0, nil];
+        [bez drawInRect:pr angle:-70];                                 /* worn steel, bright edged */
         [rgb(0.85, 0.82, 0.76, 0.8) setStroke]; NSBezierPath *ch = [NSBezierPath bezierPathWithRect:NSInsetRect(pr, 0.75, 0.75)]; ch.lineWidth = 1.5; [ch stroke];
         NSBezierPath *ch2 = [NSBezierPath bezierPathWithRect:NSInsetRect(pr, 12.25, 12.25)]; ch2.lineWidth = 1.5; [ch2 stroke];
         NSRectFillUsingOperation(in, NSCompositingOperationClear);
@@ -786,7 +759,7 @@ static NSArray<NSDictionary *> *notch_choices(void)
              @{@"value": @"around", @"label": @"Around the Notch", @"note": @"The picture on the whole display, the notch over its top"}];
 }
 static void apply_notch(NSString *v) { setenv("DS_NOTCH", v.UTF8String, 1); }
-/* Fallout: New Vegas: the renderer's multisampling (DSR_MSAA), as the original launcher's Antialiasing setting; the
+/* Fallout 3: the renderer's multisampling (DSR_MSAA), as the original launcher's Antialiasing setting; the
  * game's own MSAA path isn't used (renderer.m) */
 static NSArray<NSDictionary *> *aa_choices(void)
 {
@@ -841,8 +814,8 @@ static NSArray<NSDictionary *> *distance_choices(void)
              @{@"value": @"250", @"label": @"Horizon", @"note": @"250%; heavier in large outdoor areas"},
              @{@"value": @"300", @"label": @"Maximum", @"note": @"300%; may slow down in the biggest vistas"}];
 }
-#ifdef FNV_EDITION
-/* Fallout: New Vegas: 60 as the game was made for; any other rate gets Havok's step to match (the host writes
+#ifdef FO3_EDITION
+/* Fallout 3: 60 as the game was made for; any other rate gets Havok's step to match (the host writes
  * Fallout.ini's [HAVOK] fMaxTime = 1 / rate), as the Linux port's launcher does */
 static NSArray<NSDictionary *> *framerate_choices(void)
 {
@@ -1073,7 +1046,7 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
     const char *shot = getenv("DS_LAUNCHER_SHOT");
     if (getenv("DS_NO_LAUNCHER") && !shot) {
         if (saved.count) { apply(res.choices[res.index][@"value"], dist.choices[dist.index][@"value"], fps.choices[fps.index][@"value"]); apply_notch(notch.choices[notch.index][@"value"]);
-#ifdef FNV_EDITION
+#ifdef FO3_EDITION
                          apply_aa(aa.choices[aa.index][@"value"]);
 #endif
                          apply_ui(res.choices[res.index][@"value"], ui.choices[ui.index][@"value"]); }
@@ -1093,9 +1066,6 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
 #ifdef FO3_EDITION
     NSArray<DSRow *> *rows = notch_height() > 0 ? @[res, notch, fps, aa] : @[res, fps, aa];   /* (built locally: no updates to fetch) */
     (void)wo;
-#elif defined(FNV_EDITION)
-    NSArray<DSRow *> *rows = notch_height() > 0 ? @[res, notch, fps, aa, upd] : @[res, fps, aa, upd];   /* (no view distance, interface size, CD key or Test Lab) */
-    (void)wo;
 #else
     NSArray<DSRow *> *rows = notch_height() > 0 ? @[res, ui, notch, dist, fps, online, upd] : @[res, ui, dist, fps, online, upd];
 #endif
@@ -1114,7 +1084,7 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
         [secs addObject:crashSec]; v.top = @[]; v.sections = secs; v.open = -1; v.hover = v.pressed = HIT_NONE; v.focus = (NSInteger)secs.count + 3;   /* (Play) */
     }
     v.onSaves = ^{   /* the game's own saves folder (made if the game hasn't yet) */
-#ifdef FNV_EDITION
+#ifdef FO3_EDITION
         NSString *sv = [data stringByAppendingPathComponent:@"drive_c/Users/player/Documents/My Games/" DS2_DOCUMENTS "/Saves"];
 #else
         NSString *sv = [data stringByAppendingPathComponent:@"drive_c/Users/player/Documents/My Games/" DS2_DOCUMENTS "/Save"];
@@ -1165,7 +1135,7 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
         }
         check();
     };
-#ifdef FNV_EDITION
+#ifdef FO3_EDITION
     /* the art (see the top of this file): the game's own from its archives, Steam's */
     NSString *artHome = getenv("DS_LAUNCHER_ART") ? @(getenv("DS_LAUNCHER_ART")) : [data stringByAppendingPathComponent:@"art"];
     NSArray<NSString *> *artDirs = getenv("DS_LAUNCHER_ART") ? @[artHome] : @[artHome, [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"art"]];
@@ -1173,39 +1143,23 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
         for (NSString *d in artDirs) { NSImage *i = [[NSImage alloc] initWithContentsOfFile:[d stringByAppendingPathComponent:name]]; if (i.size.width > 16) return i; }
         return nil;
     };
-#ifdef FO3_EDITION
     NSArray *addonIds = @[@"oa", @"pitt", @"bs", @"pl", @"mz"], *addonEsm = @[@"Anchorage.esm", @"ThePitt.esm", @"BrokenSteel.esm", @"PointLookout.esm", @"Zeta.esm"];
-#else
-    NSArray *addonIds = @[@"dm", @"hh", @"owb", @"lr"], *addonEsm = @[@"DeadMoney.esm", @"HonestHearts.esm", @"OldWorldBlues.esm", @"LonesomeRoad.esm"];
-#endif
     {   /* the add-ons the copy has */
-#ifdef FO3_EDITION
         NSArray *titles = @[@"Anchorage", @"The Pitt", @"Broken Steel", @"Pt. Lookout", @"Zeta"];
-#else
-        NSArray *titles = @[@"Dead Money", @"Honest Hearts", @"Old World Blues", @"Lonesome Road"];
-#endif
         NSMutableArray *ads = [NSMutableArray array];
         for (NSUInteger k = 0; k < titles.count; k++)
             [ads addObject:@{@"title": titles[k], @"have": @([NSFileManager.defaultManager fileExistsAtPath:[[@(game_dir) stringByAppendingPathComponent:@"Data"] stringByAppendingPathComponent:addonEsm[k]]])}];
         v.addons = ads;
     }
     void (^loadArt)(void) = ^{
-        NSImage *desk = ready(pic(@"backdrop.png"), 1600), *title = pic(@"store-logo.png") ?: pic(@"title.png");
+        NSImage *desk = ready(pic(@"backdrop.png"), 1600), *title = pic(@"title.png");
         wv.stone = desk; wv.logo = title;
-        NSMutableArray<NSImage *> *sc = [NSMutableArray array], *shots = [NSMutableArray array];
+        NSMutableArray<NSImage *> *sc = [NSMutableArray array];
         for (int k = 1; k <= 20; k++) { NSImage *i = ready(pic([NSString stringWithFormat:@"scene-%d.jpg", k]), 1600); if (i) [sc addObject:i]; }
-        for (int k = 1; k <= 6; k++) { NSImage *i = ready(pic([NSString stringWithFormat:@"store-shot-%d.jpg", k]), 1600); if (i) [shots addObject:i]; }
-        for (NSUInteger k = 0; k < shots.count; k++) [sc insertObject:shots[k] atIndex:MIN(sc.count, 2 + 4 * k)];   /* one among every few */
-        NSImage *hero = pic(@"keyart.jpg") ?: pic(@"store-hero.jpg"); if (hero) [sc insertObject:ready(hero, 2400) atIndex:MIN(sc.count, (NSUInteger)1)];
         if (!sc.count && desk) [sc addObject:desk];
         wv.scenes = sc;
-        NSImage *box = pic(@"box-front.jpg"), *cap = pic(@"store-portrait.jpg"), *fr = pic(@"portrait.jpg");
-        if (box) { wv.portrait = ready(box, 900); wv.portraitFx = 0.55; wv.portraitFy = 1.0; wv.portraitZ = 1.104; }   /* the Ranger, from just under the box's logo (its top at 502..568 of 2366 as the zoom breathes) */
-        else if (cap) { wv.portrait = ready(cap, 900); wv.portraitFx = 0.55; wv.portraitFy = 1.0; wv.portraitZ = 1.38; }   /* the Ranger (Steam's logo on the capsule cut off above) */
-#ifdef FO3_EDITION
-        else if (fr) { wv.portrait = ready(fr, 1400); wv.portraitFx = 0.36; wv.portraitFy = 0.36; wv.portraitZ = 1.25; }   /* the power armour poster, in the middle of its slide */
-#endif
-        else if (fr) { wv.portrait = ready(fr, 1400); wv.portraitFx = 0.18; wv.portraitFy = 0.5; wv.portraitZ = 1.0; }   /* the Courier, on the left of the slide */
+        NSImage *fr = pic(@"portrait.jpg");
+        if (fr) { wv.portrait = ready(fr, 1400); wv.portraitFx = 0.36; wv.portraitFy = 0.36; wv.portraitZ = 1.25; }   /* the power armour poster, in the middle of its slide */
         else wv.portrait = desk;
         NSMutableArray *cards = [NSMutableArray array];
         for (NSUInteger k = 0; k < addonIds.count; k++) [cards addObject:ready(pic([NSString stringWithFormat:@"card-%@.jpg", addonIds[k]]), 800) ?: (sc.count ? sc[(k * 3 + 1) % sc.count] : (id)NSNull.null)];
@@ -1213,33 +1167,6 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
         [wv setNeedsArt];
     };
     loadArt();
-    NSDictionary *store = @{@"box-front.jpg": @"https://images.launchbox-app.com/4664d3a6-c0e2-4a58-8f6e-6b3839dc3212.jpg",   /* 1600x2366 */
-                            @"keyart.jpg": @"https://images.launchbox-app.com/f843b0c3-d478-4d8f-be3c-7c9185fca50c.jpg",      /* 3840x2160 */
-                            @"store-logo.png": @"logo.png",
-                            @"store-shot-1.jpg": @"ss_62f8d0b006935ff6de7fe276f713e7d15e579bc9.1920x1080.jpg", @"store-shot-2.jpg": @"ss_ec8a28942fcb5cb15718f949ab81124932a5084d.1920x1080.jpg",
-                            @"store-shot-3.jpg": @"ss_f703adcb9aa1d718a39288adf7d2e1b4dc0e568a.1920x1080.jpg", @"store-shot-4.jpg": @"ss_e05e3697347c076d3382188bcf883339cf6144d5.1920x1080.jpg"};
-    BOOL (^fetchStore)(void) = ^BOOL {   /* Steam's (and LaunchBox's) art the folder lacks (an install made offline): fetched while the window shows */
-#ifdef FO3_EDITION
-        return NO;                                    /* only art from the player's own files: the store list above is New Vegas's */
-#endif
-        if (getenv("DS_LAUNCHER_OFFLINE") || getenv("DS_NO_DOWNLOADS")) return NO;
-        __block BOOL got = NO;
-        [store enumerateKeysAndObjectsUsingBlock:^(NSString *name, NSString *file, BOOL *stop) {
-            for (NSString *d in artDirs) if ([NSFileManager.defaultManager fileExistsAtPath:[d stringByAppendingPathComponent:name]]) return;
-            NSURL *u = [NSURL URLWithString:[file hasPrefix:@"https://"] ? file : [@"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/22380/" stringByAppendingString:file]];
-            dispatch_semaphore_t done = dispatch_semaphore_create(0); __block NSData *got1 = nil;
-            [[NSURLSession.sharedSession dataTaskWithRequest:[NSURLRequest requestWithURL:u cachePolicy:NSURLRequestUseProtocolCachePolicy timeoutInterval:20]
-                                           completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
-                if (!e && [(NSHTTPURLResponse *)r statusCode] == 200 && d.length > 20000) got1 = d; dispatch_semaphore_signal(done); }] resume];
-            dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_SEC));
-            if (!got1 || ![[NSImage alloc] initWithData:got1]) return;
-            [NSFileManager.defaultManager createDirectoryAtPath:artHome withIntermediateDirectories:YES attributes:nil error:nil];
-            if ([got1 writeToFile:[artHome stringByAppendingPathComponent:name] atomically:YES]) got = YES;
-        }];
-        return got;
-    };
-    if (shot) { if (fetchStore()) loadArt(); }
-    else dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ if (fetchStore()) on_main(^{ loadArt(); }); });
     if (0)
 #endif
     {
@@ -1285,7 +1212,7 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
     __block int result = 0;
     v.onPlay = ^{ result = 1; [NSApp stopModal]; };
     v.onQuit = ^{ result = 0; [NSApp stopModal]; };
-#ifndef FNV_EDITION
+#ifndef FO3_EDITION
     v.onLab = ^{   /* 2: the Test Lab with its saves as they are; 3: fresh copies of the single-player saves first */
         NSString *saves = [data stringByAppendingPathComponent:@"test-lab/drive_c/Users/player/Documents/My Games/Dungeon Siege 2/Save/SinglePlayer"];
         BOOL have = [NSFileManager.defaultManager fileExistsAtPath:saves];
@@ -1337,7 +1264,7 @@ int ds_launcher_run(const char *game_dir, const char *data_dir)
     NSString *av = aa.choices[aa.index][@"value"];
     [@{@"resolution": rv, @"viewDistance": dv, @"frameRate": fv, @"notch": nv, @"interfaceSize": uv, @"antialiasing": av, CRASHLOG_KEY: crashRow.choices[crashRow.index][@"value"]} writeToFile:plistPath atomically:YES];
     apply(rv, dv, fv); apply_notch(nv); apply_ui(rv, uv);
-#ifdef FNV_EDITION
+#ifdef FO3_EDITION
     apply_aa(av);
 #endif
     return result;

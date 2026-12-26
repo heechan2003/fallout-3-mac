@@ -1,8 +1,8 @@
 # Recompiler: Dungeon Siege II as native code
 
 Static recompilation of the user's own GOG 2.3 `DungeonSiege2.exe` (and the Miles and Bink DLLs in its folder) into
-C, compiled for Apple Silicon or Linux x86-64. Linux build status and instructions are in the
-[New Vegas README](../docs/FNV-README.md); the tables and shader notes below describe the upstream Mac implementation. Nothing derived from the game is committed: `build.sh` regenerates everything locally
+C, compiled for Apple Silicon or Linux x86-64. This describes the
+recompiler as it was written for that game; Fallout 3 uses the same one. The tables and shader notes below describe the upstream Mac implementation. Nothing derived from the game is committed: `build.sh` regenerates everything locally
 from the user's files. Installing and playing Fallout 3: [README](../README.md); plan and open work: [docs/PLAN.md](../docs/PLAN.md).
 
 ```sh
@@ -20,7 +20,7 @@ recomp/run.sh "/path/to/Dungeon Siege 2"
 | Win32 layer (`runtime/win32`): loader, memory, heaps, threads, SEH, files, registry, USER32 (with timers), GDI, DbgHelp, WSOCK32 (`winsock.c`) | working |
 | Direct3D 9 (`d3d9.c`, `d3d9_fmt.c`) on the Metal renderer (`../src/renderer`), D3DX textures (`d3dx9.c`) | working: fixed function, and the game's HLSL effects compiled to Metal (`hlsl.c`, `d3dx9_fx.c`) |
 | Miles 6.6g (`mss32.dll` and its providers) and Bink, recompiled from the game folder; DirectSound over Core Audio | working |
-| App bundle, installer (`../install.sh`), launch window (`host/launcher.m`) | working |
+| App bundle, installer, launch window (`host/launcher.m`) | working |
 | Multiplayer (DirectPlay 8, GameSpy lobby on OpenSpy) | switched back on: the lobby works with an original CD key; hosting and joining untested (`../docs/MULTIPLAYER.md`) |
 
 The recompiled game runs without Wine or Rosetta: intro, menus, new hero, the campaign, saving and loading.

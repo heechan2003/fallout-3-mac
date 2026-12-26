@@ -1,3 +1,5 @@
+> Kept from the project this one is based on. It is about Dungeon Siege II, and its `install.sh` is not in this repository.
+
 # Dungeon Siege II — native Linux port
 
 An experimental Linux port of [Dungeon Siege II for macOS](https://github.com/Joshspeakman/dungeon-siege-2-macos),
@@ -109,4 +111,4 @@ For game-driven tests, use `DS_TEST=1`, `DS_EXIT_AFTER=<seconds>`, `DS_SCRIPT` a
 Outstanding: broader campaign/save/audio validation, shader effects,
 additional executable profiles, broader Broken World campaign validation, and actual Linux ↔ Mac ↔ Windows hosting/joining tests.
 
-The [original Mac README](README.macos.md), [recompiler design](recomp/README.md), and upstream history are retained.
+The [recompiler design](recomp/README.md), and upstream history are retained.

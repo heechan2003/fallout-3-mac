@@ -3710,7 +3710,7 @@ static void process_definitions(Context *ctx)
         {
             // fallout-nv-linux: Direct3D's relative addressing reads the whole
             //  register file, not just the array the constant table declares
-            //  (FNV's skinning shaders declare 18 bones and index 26+). Past
+            //  (Fallout's skinning shaders declare 18 bones and index 26+). Past
             //  the end of a GLSL array is undefined, so the array runs to the
             //  last register; its uniforms are filled from the device's
             //  registers like any other.

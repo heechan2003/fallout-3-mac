@@ -60,7 +60,7 @@ fi
 [ -x "$W/app/Fallout3Native" ] || { echo "no build in $W"; exit 1; }
 if [ "$NEW" != "$GF" ]; then rm -rf "$GF"; mv "$NEW" "$GF"; fi
 GAME="$GF"; EXE="$GAME/Fallout3.exe"
-python3 "$HERE/recomp/tools/fnv_art.py" "$GAME" "$DATA/art" --fo3 >/dev/null || echo "   (no art: the launch window uses plain colours)"
+python3 "$HERE/recomp/tools/fallout_art.py" "$GAME" "$DATA/art" >/dev/null || echo "   (no art: the launch window uses plain colours)"
 A="$APPS/Fallout 3 Native.app"; T="$A.part"; echo "== installing $A"
 rm -rf "$T"; mkdir -p "$T/Contents/MacOS" "$T/Contents/Resources"
 cp "$W/app/Fallout3Native" "$W/app/shaders.metal" "$W/app/dsr_snapshot.bin" "$T/Contents/MacOS/"

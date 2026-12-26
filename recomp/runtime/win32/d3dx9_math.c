@@ -1,4 +1,4 @@
-/* D3DX maths Fallout: New Vegas imports (row-major D3DXMATRIX, row vectors: v' = v M), the shader-profile queries, and
+/* D3DX maths Fallout 3 imports (row-major D3DXMATRIX, row vectors: v' = v M), the shader-profile queries, and
  * "not yet" answers for the shader assembler/compiler and image helpers the game may use outside normal play.
  * Every function returns its output pointer, as D3DX does. */
 #include "w32.h"

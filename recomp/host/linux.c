@@ -65,67 +65,7 @@ static void window_created(uint32_t w,int x,int y,int width,int height,uint32_t 
 static void window_changed(uint32_t w,int x,int y,int width,int height,int visible) { (void)w;(void)x;(void)y;(void)width;(void)height;(void)visible; }
 static void *game_thread(void *arg) { (void)arg; char msg[256]; game_code=w32_run(msg,sizeof msg); fprintf(stderr,"game: %s\n",msg); game_running=0; return NULL; }
 static void mkdirs(const char *path) { char s[2048]; snprintf(s,sizeof s,"%s",path); for(char *p=s+1;*p;p++) if(*p=='/') { *p=0; mkdir(s,0755); *p='/'; } mkdir(s,0755); }
-#ifdef FNV_EDITION
-/* Fallout NV: the first run makes FalloutPrefs.ini from the game's High preset, as its launcher does, at the display's
- * size (DS_RESOLUTION to override); the engine itself creates Fallout.ini from Fallout_default.ini */
-static void fnv_prefs(const char *drive,const char *game) {
- char dir[1400],path[1500],src[1500];
- snprintf(dir,sizeof dir,"%s/Users/player/Documents/My Games/FalloutNV",drive); mkdirs(dir);
- snprintf(path,sizeof path,"%s/FalloutPrefs.ini",dir);
- int w=w32_screen_w,h=w32_screen_h; const char *res=getenv("DS_RESOLUTION");
- if(res && !ds_parse_resolution(res,&w,&h)) { fprintf(stderr,"Invalid DS_RESOLUTION\n"); exit(1); }
- FILE *in=fopen(path,"r"); if(in) { fclose(in); if(!res) return; } else { snprintf(src,sizeof src,"%s/high.ini",game); in=fopen(src,"r"); if(!in) return; fclose(in); snprintf(path,sizeof path,"%s",src); }
- in=fopen(path,"r"); if(!in) return;
- char out_path[1500],temp[1600]; snprintf(out_path,sizeof out_path,"%s/FalloutPrefs.ini",dir); snprintf(temp,sizeof temp,"%s.tmp",out_path);
- FILE *out=fopen(temp,"w"); if(!out) { fclose(in); return; }
- char line[2048],key[80];
- while(fgets(line,sizeof line,in)) {
-  key[0]=0; sscanf(line,"%79[^=]",key);
-  if(!strcasecmp(key,"iSize W")) { fprintf(out,"iSize W=%d\r\n",w); continue; }
-  if(!strcasecmp(key,"iSize H")) { fprintf(out,"iSize H=%d\r\n",h); continue; }
-  if(!strcasecmp(key,"bFull Screen")) { fprintf(out,"bFull Screen=%d\r\n",test_mode?0:1); continue; }
-  if(!strcasecmp(key,"sD3DDevice")) continue;
-  fputs(line,out);
-  /* the engine runs its launcher (to redetect the card) unless this names the adapter d3d9.c reports */
-  if(!strncasecmp(line,"[Display]",9)) fprintf(out,"sD3DDevice=\"Native Linux (OpenGL)\"\r\niSize W=%d\r\niSize H=%d\r\nbFull Screen=%d\r\n",w,h,test_mode?0:1);
- }
- fclose(in); fclose(out); rename(temp,out_path);
-}
-#endif
-#ifdef FNV_EDITION
-#include <dirent.h>
-/* Havok steps at most fMaxTime seconds per frame (Fallout_default.ini: 0.016, made for 60 fps). Above that physics
- * jitters and objects fly; the usual fix is fMaxTime = 1 / frame rate. Fallout.ini (the engine's copy of
- * Fallout_default.ini, made on first run; any case) gets the value for the frame cap (unlimited: the display's rate). */
-static void fnv_havok(const char *drive,const char *game) {
- const char *cap=getenv("DSR_FPSCAP"); double fps=cap?atof(cap):60; if(fps<=0) fps=w32_screen_hz>0?w32_screen_hz:60;
- if(fps<60) fps=60;
- char dir[1400],path[1700]={0},src[1500];
- snprintf(dir,sizeof dir,"%s/Users/player/Documents/My Games/FalloutNV",drive); mkdirs(dir);
- DIR *d=opendir(dir); struct dirent *e;
- while(d && (e=readdir(d))) if(!strcasecmp(e->d_name,"Fallout.ini")) { snprintf(path,sizeof path,"%s/%s",dir,e->d_name); break; }
- if(d) closedir(d);
- FILE *in;
- if(path[0]) in=fopen(path,"r");
- else { snprintf(src,sizeof src,"%s/Fallout_default.ini",game); in=fopen(src,"r"); snprintf(path,sizeof path,"%s/FALLOUT.INI",dir); }
- if(!in) return;
- char temp[1800]; snprintf(temp,sizeof temp,"%s.tmp",path); FILE *out=fopen(temp,"w"); if(!out) { fclose(in); return; }
- char line[2048],key[80]; int havok=0,done=0;
- while(fgets(line,sizeof line,in)) {
-  if(line[0]=='[') { if(havok && !done) { fprintf(out,"fMaxTime=%.6f\r\n",1.0/fps); done=1; } havok=!strncasecmp(line,"[HAVOK]",7); }
-  key[0]=0; sscanf(line,"%79[^=]",key);
-  if(havok && !strcasecmp(key,"fMaxTime")) { if(!done) fprintf(out,"fMaxTime=%.6f\r\n",1.0/fps); done=1; continue; }
-  fputs(line,out);
- }
- if(!done && havok) fprintf(out,"fMaxTime=%.6f\r\n",1.0/fps);                 /* [HAVOK] was the last section */
- else if(!done) fprintf(out,"\r\n[HAVOK]\r\nfMaxTime=%.6f\r\n",1.0/fps);
- fclose(in); fclose(out); rename(temp,path);
- fprintf(stderr,"host: Havok step for %.0f fps (fMaxTime %.6f)\n",fps,1.0/fps);
-}
-#define ENSURE_PREFS(drive,game) do { fnv_prefs(drive,game); fnv_havok(drive,game); } while(0)
-#else
 #define ENSURE_PREFS(drive,game) ensure_resolution(drive)
-#endif
 static void ensure_resolution(const char *drive) {
  char dir[1400],path[1500];
  snprintf(dir,sizeof dir,"%s/Users/player/Documents/My Games/" DS2_DOCUMENTS,drive); mkdirs(dir);
@@ -357,9 +297,6 @@ int main(int argc,char **argv) {
  const char *fps=getenv("DSR_FPSCAP");
  if(!fps || !strcmp(fps,"auto") || !strcmp(fps,"display")) {
   int hz=w32_screen_hz;
-#ifdef FNV_EDITION
-  if(hz>60) hz=60;   /* Gamebryo's physics and animation misbehave above 60 fps (as on Windows without a frame limiter); DSR_FPSCAP=<n> overrides */
-#endif
   char rate[32]; snprintf(rate,sizeof rate,"%d",hz); setenv("DSR_FPSCAP",rate,1);
  }
  w32_screen_scale=1;

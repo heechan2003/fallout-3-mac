@@ -1,4 +1,4 @@
-/* DirectInput 8 for Fallout: New Vegas: the system keyboard (DIK scan codes) and mouse (relative motion, buttons,
+/* DirectInput 8 for Fallout 3: the system keyboard (DIK scan codes) and mouse (relative motion, buttons,
  * wheel), in immediate (GetDeviceState) and buffered (GetDeviceData) mode. The host feeds it from its input events
  * (w32_di_key / w32_di_mouse_*); devices other than the keyboard and mouse are reported as absent. */
 #include "w32.h"

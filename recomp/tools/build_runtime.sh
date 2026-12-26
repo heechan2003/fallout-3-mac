@@ -1,8 +1,9 @@
 #!/bin/bash
 # build_runtime.sh <outdir> : compile the runtime + Win32 layer and link with the lifted objects into libgame.dylib
 set -euo pipefail
-HERE="$(cd "$(dirname "$0")/.." && pwd)"; OUT="$1"; mkdir -p "$OUT/obj/rt"
+HERE="$(cd "$(dirname "$0")/.." && pwd)"; OUT="$1"
 if [[ $(uname -s) == Linux ]]; then exec "$HERE/tools/build_linux.sh" "$OUT"; fi
+rm -rf "$OUT/obj/rt"; mkdir -p "$OUT/obj/rt"          # all of it is compiled again: no objects of files since renamed
 # Check every compiler status before linking; bound parallel work on macOS.
 PIDS=(); JOBS="${NATIVE_BUILD_JOBS:-6}"
 [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "invalid NATIVE_BUILD_JOBS" >&2; exit 1; }
@@ -14,18 +15,17 @@ wait_jobs() {
 queue_job() { PIDS+=("$!"); if [ "${#PIDS[@]}" -ge "$JOBS" ]; then wait_jobs; fi; }
 trap 'for pid in "${PIDS[@]:-}"; do [ -z "$pid" ] || wait "$pid" || true; done' EXIT
 python3 "$HERE/tools/gen_imptab.py" "$OUT/imptab.c" "$HERE"/runtime/win32/*.c
-# the edition (Fallout: New Vegas, or Dungeon Siege II and Broken World) by the executable in the build folder
-EXE="$OUT/DungeonSiege2.exe"; [[ -f "$OUT/FalloutNV.exe" ]] && EXE="$OUT/FalloutNV.exe"; [[ -f "$OUT/Fallout3.exe" ]] && EXE="$OUT/Fallout3.exe"
+# the edition (Fallout 3, or Dungeon Siege II and Broken World) by the executable in the build folder
+EXE="$OUT/DungeonSiege2.exe"; [[ -f "$OUT/Fallout3.exe" ]] && EXE="$OUT/Fallout3.exe"
 EDITION_FLAGS=()
 if [[ -f "$EXE" ]]; then
   EDITION=$(PYTHONPATH="$HERE/tools" python3 -c 'import sys; from editions import identify; print(identify(sys.argv[1], prepared=True))' "$EXE" 2>/dev/null || echo gog)
   [[ "$EDITION" == broken-world ]] && EDITION_FLAGS=(-DDS2_BROKEN_WORLD)
-  [[ "$EDITION" == fnv ]] && EDITION_FLAGS=(-DFNV_EDITION)
-  [[ "$EDITION" == fo3 ]] && EDITION_FLAGS=(-DFNV_EDITION -DFO3_EDITION)      # Fallout 3: the New Vegas profile with its own names
-  [[ "$EDITION" == fnv || "$EDITION" == fo3 ]] && [[ "$(uname -m)" == arm64 ]] && EDITION_FLAGS+=(-DRT_TSO)       # as the lifted code (build_fnv.sh)
+  [[ "$EDITION" == fo3 ]] && EDITION_FLAGS=(-DFO3_EDITION)
+  [[ "$EDITION" == fo3 && "$(uname -m)" == arm64 ]] && EDITION_FLAGS+=(-DRT_TSO)       # as the lifted code (build_fo3.sh)
 fi
 printf '%s\n' "${EDITION_FLAGS[@]:-}" > "$OUT/edition-flags.txt"
-# MojoShader (Direct3D 9 shader bytecode -> Metal for Fallout: New Vegas's own shaders, d3d9_shader.c): the Metal profile only
+# MojoShader (Direct3D 9 shader bytecode -> Metal for Fallout 3's own shaders, d3d9_shader.c): the Metal profile only
 MOJO=(-DSUPPORT_PROFILE_D3D=0 -DSUPPORT_PROFILE_BYTECODE=0 -DSUPPORT_PROFILE_HLSL=0 -DSUPPORT_PROFILE_ARB1=0 -DSUPPORT_PROFILE_ARB1_NV=0
       -DSUPPORT_PROFILE_SPIRV=0 -DSUPPORT_PROFILE_GLSPIRV=0 -DSUPPORT_PROFILE_GLSLES=0 -DSUPPORT_PROFILE_GLSLES3=0
       -DSUPPORT_PROFILE_GLSL=0 -DSUPPORT_PROFILE_GLSL120=0 -I "$HERE/third_party/mojoshader")

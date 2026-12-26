@@ -46,7 +46,7 @@ typedef struct Ctx {
 } Ctx;
 
 /* ---- memory (memcpy: guest accesses may be unaligned) ----
- * RT_TSO (Fallout: New Vegas on arm64): x86's memory ordering for the game's threads. x86 keeps loads and stores in
+ * RT_TSO (Fallout 3 on arm64): x86's memory ordering for the game's threads. x86 keeps loads and stores in
  * program order as other cores see them (TSO); arm64 doesn't. The game's own spin locks are taken with lock cmpxchg
  * but released with a plain mov [lock], 0, and on arm64 that store can become visible before the writes made under the
  * lock: another thread then takes the lock and reads half-updated data. So 8/16/32-bit integer loads are acquires and

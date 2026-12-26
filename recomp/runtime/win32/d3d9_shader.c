@@ -80,14 +80,14 @@ static char *wrap_ps(const char *src, size_t n, size_t *outlen)
 /* the vertex shader with D3D9's pixel centres: D3D9 puts them on integer coordinates, GL half a pixel further, so
  * positions move by half a pixel (d3d_pixfix = 1/viewport width, -1/viewport height, before the render-target flip).
  * Games correct for D3D9 themselves (a 1x1 target's quad is shifted by half the target: without this, no pixel centre
- * is inside it at all, as FNV's eye-adaptation pass found) */
+ * is inside it at all, as Fallout's eye-adaptation pass found) */
 static char *wrap_vs(const char *src, size_t n, size_t *outlen)
 {
     size_t len = 0, cap = n + 256; char *o = malloc(cap); o[0] = 0;
     const char *ver = strstr(src, "\n"), *flip = strstr(src, "\tgl_Position.y = gl_Position.y * vpFlip;");
     if (!ver || !flip) { o = append(o, &len, &cap, src, n); *outlen = len; return o; }
     o = append(o, &len, &cap, src, (size_t)(ver + 1 - src));
-    /* invariant: the same position math gives the same bits in every program, as D3D drivers guarantee. FNV lights
+    /* invariant: the same position math gives the same bits in every program, as D3D drivers guarantee. Fallout lights
      * characters in several passes that redraw them with depth test EQUAL; without it NVIDIA's compiler optimises each
      * program differently, a pass misses on scattered pixels, and they flicker (bright specks on Doc Mitchell, the player) */
     if (!getenv("D3D9_NO_INVARIANT")) o = append(o, &len, &cap, "invariant gl_Position;\n", 23);

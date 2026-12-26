@@ -1,4 +1,4 @@
-/* Windows functions Fallout: New Vegas imports beyond what the Dungeon Siege II port needed: INI files (the engine
+/* Windows functions Fallout 3 imports beyond what the Dungeon Siege II port needed: INI files (the engine
  * reads every setting through GetPrivateProfileString), 64-bit file positions, shell and user32 odds and ends, and
  * "not available" answers for Steam/Galaxy, the console, common controls and XInput without a controller. */
 #include "edition.h"

@@ -12,7 +12,7 @@ read -ra CF <<< "$(pkg-config --cflags sdl2 freetype2 fontconfig sndfile glew li
 read -ra GL <<< "$(pkg-config --libs sdl2 glew libpng)"
 for f in recomp/runtime/rt.c recomp/runtime/win32/*.c recomp/host/linux.c src/renderer/linux/renderer.c; do
     "${CC[@]}" -fsyntax-only -D_GNU_SOURCE -I recomp/runtime -I recomp/third_party/mojoshader -I recomp/third_party/minimp3 "${CF[@]}" "$f"
-    "${CC[@]}" -fsyntax-only -D_GNU_SOURCE -DFNV_EDITION -I recomp/runtime -I recomp/third_party/mojoshader -I recomp/third_party/minimp3 "${CF[@]}" "$f"
+    "${CC[@]}" -fsyntax-only -D_GNU_SOURCE -DFO3_EDITION -I recomp/runtime -I recomp/third_party/mojoshader -I recomp/third_party/minimp3 "${CF[@]}" "$f"
 done
 "${CC[@]}" -O1 -g -D_GNU_SOURCE -ffunction-sections -fdata-sections -Wl,--gc-sections -I recomp/runtime \
     -o "$OUT/winsock" recomp/tests/winsock_linux_test.c -pthread

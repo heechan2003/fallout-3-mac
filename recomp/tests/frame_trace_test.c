@@ -26,7 +26,7 @@ static void *complete(void *arg)
 static void *save_trace(void *arg) { ds_trace_save(arg); return NULL; }
 int main(void)
 {
-    char path[]="/tmp/fnv-frame-trace.XXXXXX"; int fd=mkstemp(path); assert(fd>=0); close(fd);
+    char path[]="/tmp/fo3-frame-trace.XXXXXX"; int fd=mkstemp(path); assert(fd>=0); close(fd);
     setenv("DS_FRAME_TRACE",path,1);
     DSFrameTrace t={0}; ds_trace_init(&t);
     size_t a=ds_trace_add(&t,1000,2000,0,800,600), b=ds_trace_add(&t,11000,12000,0,800,600);

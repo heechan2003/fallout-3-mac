@@ -1278,7 +1278,7 @@ M(d9_GetAdapterDisplayMode, 3) uint32_t v[4] = {(uint32_t)w32_screen_w, (uint32_
 M(d9_CheckDeviceType, 6) RET(ARG(3) == 22 || ARG(3) == 21 ? D3D_OK : D3DERR_NOTAVAILABLE, 6); END
 M(d9_CheckDeviceFormat, 7)                             /* (adapter, type, adapter format, usage, resource type, format) */
     uint32_t usage = ARG(4), f = ARG(6);
-    /* render targets: 8-bit RGB(A) and the floating-point formats the renderer draws into (asked for by FNV for its shadow
+    /* render targets: 8-bit RGB(A) and the floating-point formats the renderer draws into (asked for by Fallout 3 for its shadow
      * maps: refused, it fell back to A8R8G8B8 and stored depth in 8 bits, which flickered as lit specks on characters) */
     int ok = (usage & USAGE_DEPTHSTENCIL) ? d9_fmt_depth(f) : (usage & USAGE_RENDERTARGET) ? (f == 21 || f == 22 || d9_fmt_float(f)) : d9_fmt_known(f) && !d9_fmt_depth(f);
     if (getenv("D3D9_RTLOG")) fprintf(stderr, "rtlog: CheckDeviceFormat(usage %x, resource %u, format %u) -> %s\n", usage, ARG(5), f, ok ? "ok" : "no");
@@ -1317,8 +1317,8 @@ static void fill_caps(uint32_t out)                    /* D3DCAPS9: a Radeon 850
         v[66] = 0; v[67] = 0; v[68] = 12; v[69] = 0; v[70] = 96;  /* PS20Caps */
         v[72] = 65535; v[73] = 96;
     }
-#ifdef FNV_EDITION
-    /* Fallout NV draws with its precompiled vs/ps 1.1-3.0 shaders and picks a shader package from these: a shader model
+#ifdef FO3_EDITION
+    /* Fallout 3 draws with its precompiled vs/ps 1.1-3.0 shaders and picks a shader package from these: a shader model
      * 3.0 card (GeForce 7-class), one render target */
     v[49] = 0xfffe0300u; v[50] = 256; v[51] = 0xffff0300u; v[59] = 0x3ff; v[60] = 1;
     v[62] = 1; v[63] = 24; v[64] = 32; v[65] = 4;                  /* VS20Caps: predication */

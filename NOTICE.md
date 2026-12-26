@@ -1,7 +1,7 @@
 # Notices and credits
 
-**Fallout 3** and **Fallout: New Vegas** © their respective rights holders. This project is not affiliated with them. The
-installers recompile the executable of a copy the user owns.
+**Fallout 3** © its respective rights holders. This project is not affiliated with them. The installer recompiles
+the executable of a copy the user owns.
 
 The Fallout 3 port is an adaptation of **fallout-nv-mac** (MIT) by Joshspeakman,
 https://github.com/Joshspeakman/fallout-nv-mac. **f3_decomp** (CC0), https://github.com/momusdigital/f3_decomp, was used to
