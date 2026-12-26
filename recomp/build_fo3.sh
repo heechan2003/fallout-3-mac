@@ -8,7 +8,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 EXE="${1:?usage: build_fo3.sh <Fallout3.exe> [outdir]}"; OUT="${2:-$HERE/work/fo3}"
 SHA=03cf5ada02fcf789fcf4639e05127d545ff3f69363b926709b8f0c3f8ad29107          # Steam 1.7.0.4 downgraded with the Anniversary Patcher
 sha() { if command -v shasum >/dev/null; then shasum -a 256 "$1"; else sha256sum "$1"; fi | cut -d' ' -f1; }
-[ "$(sha "$EXE")" = "$SHA" ] || { echo "not the downgraded 1.7.0.3 Fallout3.exe"; exit 1; }
+[ "$(sha "$EXE")" = "$SHA" ] || { echo "$EXE is not Steam's Fallout3.exe downgraded to 1.7.0.3 (install_fo3.sh --patch does that: see README.md)"; exit 1; }
 PY="$HERE/.venv/bin/python"
 [ -x "$PY" ] || { python3 -m venv "$HERE/.venv" && "$HERE/.venv/bin/pip" install -q capstone==5.0.7 unicorn==2.1.4; }
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
