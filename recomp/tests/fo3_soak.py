@@ -6,6 +6,7 @@ Stops at the first crash (exit code 1). Contact sheets are not made; screenshots
 import os, random, re, statistics as st, struct, subprocess, sys, time, zlib
 sys.dont_write_bytecode = True; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fo3_drive as F
+from PIL import Image, ImageChops, ImageStat
 DATA = os.path.join(os.environ.get('GAME', os.path.join(F.ROOT, 'game')), 'Data')
 def places():
     """[(references, console command)]: named interiors, and exterior cells by coordinates"""
@@ -44,7 +45,7 @@ def main():
     alive = lambda: subprocess.run(['ps', '-p', pid], capture_output=True).returncode == 0
     ps = places(); ins = [p for _, p in ps if p.startswith('coc')]; exs = [p for _, p in ps if p.startswith('cow')]; rnd.shuffle(ins); rnd.shuffle(exs)
     print('%d interiors, %d exteriors to choose from; pid %s' % (len(ins), len(exs), pid), flush=True)
-    log = os.path.join(F.base(name), 'log.txt'); t0 = time.time(); k = 0
+    log = os.path.join(F.base(name), 'log.txt'); t0 = time.time(); k = 0; last = None
     F.console(name, 'tgm', 'player.additem 434f 1', 'player.additem 4241 500', 'player.equipitem 434f')
     while time.time() - t0 < minutes * 60:
         p = (ins if k % 2 else exs)[k // 2 % len(ins if k % 2 else exs)]; k += 1; at = os.path.getsize(log); start = time.time()
@@ -53,7 +54,9 @@ def main():
             if p.startswith('cow'): F.console(name, 'set gamehour to %d' % rnd.randrange(24))
             F.send(name, 'dihold:17,150'); time.sleep(3); F.send(name, 'dimove:%d,0' % rnd.randrange(-1500, 1500)); time.sleep(1); F.send(name, 'diclick'); time.sleep(1)
             F.send(name, 'dihold:17,120'); time.sleep(3)
-            F.shot(name, 'soak%03d' % k)
+            pic = Image.open(F.shot(name, 'soak%03d' % k)).convert('RGB').resize((160, 100))
+            if last and max(ImageStat.Stat(ImageChops.difference(pic, last)).mean) < 1: print('NOT TRAVELLING: same picture at stop %d: %s' % (k, p)); return 1
+            last = pic
         saved = ''
         if alive() and k % 3 == 0: F.send(name, 'dik:63'); time.sleep(4); F.send(name, 'dik:67'); F.loaded(name); saved = 'save+load'
         t = open(log, errors='replace').read()[at:]
@@ -62,6 +65,9 @@ def main():
         odd = [l for l in t.splitlines() if re.search(r'unhandled|exception|crash|not supported|fault|dropped (?!0/0/0/0)', l)][:3]
         print('%5.1f min  %-38s fps %5.1f (low %5.1f)  gpu %5.2f ms  travel %4.1f s  %5d MB  %s%s' % ((time.time() - t0) / 60, p, st.median(f) if f else 0, min(f) if f else 0,
               st.median(x[1] for x in v[-9:]) if v else 0, took, int(rss or 0) // 1024, saved, '  ' + ' | '.join(odd) if odd else ''), flush=True)
+        if alive() and F.pending(name) > 0:
+            time.sleep(3)
+            if F.pending(name) > 0: print('COMMANDS LOST: %d not accepted at stop %d' % (F.pending(name), k)); return 1
         if not alive(): print('GAME ENDED at stop %d: %s\n%s' % (k, p, t[-3000:])); return 1
     print('done: %d stops, no crash' % k); return 0
 if __name__ == '__main__': sys.exit(main())

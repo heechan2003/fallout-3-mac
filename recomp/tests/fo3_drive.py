@@ -24,7 +24,11 @@ def shot(name, label, wait=20):
             if s and s == size: return p
             size = s
         time.sleep(0.3)
-    return None
+    raise RuntimeError('no screenshot %s: the game is not carrying out commands' % label)
+def pending(name):
+    """commands sent but not accepted by the game (0 unless it stopped listening)"""
+    sent = sum(1 for l in open(os.path.join(base(name), 'cmd')) if l.strip())
+    return sent - open(os.path.join(base(name), 'log.txt'), errors='replace').read().count(': command ')
 def frames(name):
     """(frames per second, draws per frame) for each second logged so far; the logged draw count is a running total"""
     import re

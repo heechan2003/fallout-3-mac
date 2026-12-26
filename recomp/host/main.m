@@ -81,11 +81,12 @@ static void *render_thread(void *arg)
                         if (last) { double ft = now - last; if (ft > worst) worst = ft; if (ft > 0.025) spikes++; } last = now;
                         if (now - t0 >= 1.0) {
                             extern long dsr_stat[8]; extern double dsr_gpu_ms[1000000]; extern int dsr_frame;
+                            void vm_usage(uint32_t *, uint32_t *); uint32_t gmem, ggap; vm_usage(&gmem, &ggap);
                             double gsum = 0, gmax = 0; int gn = 0;   // frames whose command buffers have completed (two behind)
                             for (int k = (int)f0 - 2; k < dsr_frame - 2; k++) if (k >= 0 && k < 1000000) { gsum += dsr_gpu_ms[k]; if (dsr_gpu_ms[k] > gmax) gmax = dsr_gpu_ms[k]; gn++; }
-                            fprintf(stderr, HOST_NAME ": frame %u (%ux%u) %.1f fps; draws %ld, dropped %ld/%ld/%ld/%ld; gpu %.2f ms (max %.2f); longest frame %.1f ms, %d over 25 ms\n",
+                            fprintf(stderr, HOST_NAME ": frame %u (%ux%u) %.1f fps; draws %ld, dropped %ld/%ld/%ld/%ld; gpu %.2f ms (max %.2f); longest frame %.1f ms, %d over 25 ms; game memory %u MB (largest gap %u MB)\n",
                                     fno, w, h, (fno - f0) / (now - t0), dsr_stat[0], dsr_stat[1], dsr_stat[2], dsr_stat[3], dsr_stat[4],
-                                    gn ? gsum / gn : 0, gmax, worst * 1000, spikes);
+                                    gn ? gsum / gn : 0, gmax, worst * 1000, spikes, gmem >> 20, ggap >> 20);
                             t0 = now; f0 = fno; worst = 0; spikes = 0; }
                     }
                     {   // DS_SHOT=<path>,<frame>: save that frame as a PNG (development)
@@ -186,6 +187,12 @@ static void cmdfile_poll(uint32_t fno)
     if (!init) { init = 1; path = getenv("DS_CMDFILE"); }
     if (!path || fno % 15) return;
     FILE *f = fopen(path, "r"); if (!f) return;
+    int kept = 0;                                       /* forget finished actions, or a long session runs out of room */
+    for (int k = 0; k < nacts; k++) {
+        const Act *a = &acts[k]; uint64_t end = (uint64_t)a->frame + 1200 + (uint64_t)(a->y > 0 ? a->y : 0) + 20 * strlen(a->path);
+        if (a->frame == 0xffffffffu || fno < end) { if (kept != k) acts[kept] = *a; kept++; }
+    }
+    nacts = kept;
     fseeko(f, pos, SEEK_SET); char line[700];
     while (nacts < 256 && fgets(line, sizeof line, f)) {
         size_t l = strlen(line); if (!l || line[l - 1] != '\n') break;       /* a line still being written */
@@ -256,7 +263,7 @@ static const char *script_tick(uint32_t fno)       /* returns a screenshot path 
                 if (dik && ph == 0) { if (shift) w32_di_key(0x2a, 1); if (code >= 0) key_event((uint16_t)code, 1, 0); else w32_di_key(dik, 1); post(0x102, (uint32_t)(unsigned char)a->path[i], 1); }
                 if (dik && ph == 1) { if (code >= 0) key_event((uint16_t)code, 0, 0); else w32_di_key(dik, 0); if (shift) w32_di_key(0x2a, 0); }
             }
-        } else if (!strcmp(a->kind, "shot") && fno == a->frame) shot = a->path;
+        } else if (!strcmp(a->kind, "shot") && fno == a->frame) { static char path[sizeof a->path]; memcpy(path, a->path, sizeof path); shot = path; }
         else if (!strcmp(a->kind, "peek") && fno == a->frame) {
             extern uint8_t *G_MEM; char *e = a->path; uint32_t at = (uint32_t)strtoul(e, &e, 16), v = 0;
             for (;;) { if (at < 0x10000u) { v = 0; break; } memcpy(&v, G_MEM + at, 4); if (*e != ',') break; at = v + (uint32_t)strtoul(e + 1, &e, 16); }
