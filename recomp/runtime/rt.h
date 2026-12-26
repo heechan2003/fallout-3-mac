@@ -310,6 +310,8 @@ void rt_seh_pop(RtSehPad *p);
 
 /* ---- calls and faults ---- */
 typedef void (*GuestFn)(Ctx *);
+GuestFn  rt_lookup(uint32_t addr);               /* the function at a guest address, or 0 */
+int      rt_replace(uint32_t addr, GuestFn fn);  /* another function there, for indirect calls (rt.c) */
 void     rt_call(Ctx *c, uint32_t target);       /* indirect call: function table or import thunk; fatal if unknown */
 void     rt_import(Ctx *c, uint32_t index);      /* imported function `index` (return address on the guest stack) */
 void     rt_unhandled(Ctx *c, uint32_t pc, const char *what) __attribute__((noreturn));

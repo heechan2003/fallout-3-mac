@@ -38,6 +38,9 @@ uint32_t w32_run(char *msg, size_t cap)
     if (setjmp(fj)) { snprintf(msg, cap, "fault: %s at %08x", fault_what, fault_pc); return 0xc0000005u; }
     { void w32_crash_thread(const char *); w32_crash_thread("game main thread"); }
     { void w32_dbg_on_siginfo(void); w32_dbg_on_siginfo(); }          /* Ctrl-T / kill -INFO: every guest thread's stack */
+#ifdef FO3_EDITION
+    { void fo3_fixes(void); fo3_fixes(); }
+#endif
     { void w32_init_images(Ctx *); w32_init_images(&game_ctx); }       /* DllMain of recompiled DLLs, then the game */
     rt_call(&game_ctx, w32_entry);
     snprintf(msg, cap, "returned %u", game_ctx.eax);

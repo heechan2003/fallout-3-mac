@@ -173,6 +173,17 @@ GuestFn rt_lookup(uint32_t addr)
     }
     return 0;
 }
+/* Another function for a guest address, for indirect calls (direct calls are C calls). Before any guest thread runs:
+ * the table is read without locks. 0 if the address is no function, or there is no table (RT_DISPATCH_CACHE=0). */
+int rt_replace(uint32_t addr, GuestFn fn)
+{
+#ifndef DS2_BROKEN_WORLD
+    if (native_functions)
+        for (size_t k = native_hash(addr) & native_mask; native_functions[k].fn; k = (k + 1) & native_mask)
+            if (native_functions[k].addr == addr) { native_functions[k].fn = fn; return 1; }
+#endif
+    (void)addr; (void)fn; return 0;
+}
 #ifdef DS2_BROKEN_WORLD
 static struct rt_fn *bw_functions;
 static uint32_t bw_mask;

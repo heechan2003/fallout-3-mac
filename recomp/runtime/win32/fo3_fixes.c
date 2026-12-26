@@ -1,0 +1,48 @@
+/* Fixes for faults in Fallout 3 1.7.0.3's own code, by replacing a function in the dispatch table (rt_replace: it only
+ * sees indirect calls, so each function here is one the game reaches through a vtable alone).
+ *
+ * Crash while quitting: WinMain shuts the audio system down (0x6eee8c), which deletes every sound, while the loader
+ * threads still run. An AudioLoadTask in their queue keeps a plain pointer to its sound, so a thread that takes one up
+ * after that (Run), or the queue's own clean-up (Cancel), uses freed memory. Here the shutdown first waits for the
+ * loads already running, and from then on Run and Cancel do nothing. If the audio system is started again, so are they.
+ * Development: W32_AUDIOQUIT=0 keeps the original; W32_AUDIOLOAD_DELAY=<ms> before each load makes the crash likely. */
+#include "w32.h"
+#include "edition.h"
+#ifdef FO3_EDITION
+#include <unistd.h>
+#define AUDIO_INIT     0x00bd7dd0u                         /* the audio system's vtable (0xea8998), slot 1 */
+#define AUDIO_SHUTDOWN 0x00bd7d20u                         /* slot 2; no arguments */
+#define LOAD_RUN       0x00bd6fd0u                         /* AudioLoadTask's vtable (0xea8564), slot 1; no arguments */
+#define LOAD_CANCEL    0x00bd1150u                         /* slot 3; two arguments, removed by the function */
+static GuestFn init0, shutdown0, run0, cancel0;
+static int closed, running;                                /* both sequentially consistent: a load sees closed, or the shutdown sees the load */
+static int load_delay;
+
+static void audio_init(Ctx *c) { __atomic_store_n(&closed, 0, __ATOMIC_SEQ_CST); init0(c); }
+static void audio_shutdown(Ctx *c)
+{
+    __atomic_store_n(&closed, 1, __ATOMIC_SEQ_CST);
+    int ms = 0; while (__atomic_load_n(&running, __ATOMIC_SEQ_CST) > 0 && ms < 3000) { usleep(1000); ms++; }
+    if (ms) fprintf(stderr, "w32: audio shutdown waited %d ms for sounds being loaded\n", ms);
+    shutdown0(c);
+}
+static void load_run(Ctx *c)
+{
+    if (load_delay) usleep((useconds_t)load_delay * 1000);
+    __atomic_add_fetch(&running, 1, __ATOMIC_SEQ_CST);
+    if (!__atomic_load_n(&closed, __ATOMIC_SEQ_CST)) run0(c);
+    else { static int n; if (!__atomic_fetch_add(&n, 1, __ATOMIC_RELAXED)) fprintf(stderr, "w32: sound load skipped, the game is quitting\n"); c->esp += 4; }
+    __atomic_sub_fetch(&running, 1, __ATOMIC_SEQ_CST);
+}
+static void load_cancel(Ctx *c) { if (__atomic_load_n(&closed, __ATOMIC_SEQ_CST)) c->esp += 12; else cancel0(c); }
+static void load_run_original(Ctx *c) { usleep((useconds_t)load_delay * 1000); run0(c); }
+
+void fo3_fixes(void)                                       /* before the game's first instruction */
+{
+    const char *off = getenv("W32_AUDIOQUIT"), *dl = getenv("W32_AUDIOLOAD_DELAY"); load_delay = dl ? atoi(dl) : 0;
+    if (off && !strcmp(off, "0")) { if (load_delay && (run0 = rt_lookup(LOAD_RUN))) rt_replace(LOAD_RUN, load_run_original); return; }
+    if (!(init0 = rt_lookup(AUDIO_INIT)) || !(shutdown0 = rt_lookup(AUDIO_SHUTDOWN)) || !(run0 = rt_lookup(LOAD_RUN)) || !(cancel0 = rt_lookup(LOAD_CANCEL)) ||
+        !rt_replace(AUDIO_INIT, audio_init) || !rt_replace(AUDIO_SHUTDOWN, audio_shutdown) || !rt_replace(LOAD_RUN, load_run) || !rt_replace(LOAD_CANCEL, load_cancel))
+        fprintf(stderr, "w32: the audio shutdown fix is not active\n");
+}
+#endif
