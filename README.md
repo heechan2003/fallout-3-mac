@@ -4,6 +4,14 @@ Fallout 3, statically recompiled from your own copy into native arm64 code and d
 emulator. You need your own Steam copy of the game: no Fallout 3 files are in this repository, and the build makes
 everything on your Mac from your files.
 
+| | |
+|---|---|
+| ![Megaton](docs/screenshots/megaton.jpg) | ![Targeting a deathclaw in VATS](docs/screenshots/vats.jpg) |
+| ![The Capitol seen from the trenches on the Mall](docs/screenshots/the-mall.jpg) | ![The Wasteland at sunset](docs/screenshots/wasteland.jpg) |
+| ![The bridge into The Pitt](docs/screenshots/the-pitt.jpg) | ![The Pip-Boy](docs/screenshots/pip-boy.jpg) |
+
+*Screenshots of this port, unedited apart from size. The game's art belongs to its owners.*
+
 It is an adaptation of [fallout-nv-mac](https://github.com/Joshspeakman/fallout-nv-mac) by Joshspeakman, where the
 recompiler, the Windows layer and the Metal renderer come from. This repository builds Fallout 3 only; for New Vegas, use
 the original.
