@@ -45,12 +45,31 @@ static DSFrameTrace frame_trace;       // DS_FRAME_TRACE=<file.csv>: every prese
 static int present_hold;               // 1 while the window goes full screen: frames are drawn but not shown (enter_fullscreen)
 static _Atomic unsigned frames_sent;   // frames handed to macOS, and when it last put one on the display (picture_watch)
 static _Atomic double last_displayed;
+static _Atomic unsigned frames_shown;  // of frames_sent, those macOS says it displayed
+static double picture_from;            // when the picture was first shown, full screen
+static _Atomic int probe_frame;        // 1: measure how bright the next frame is (picture_state)
 static int lab_mode;                   // DS_TEST_LAB=1: the game in an ordinary window beside the Test Lab's; a click captures the mouse, F12 releases it
 
 // ---------------------------------------------------------------- rendering
 void w32_crash_init(const char *data_dir, const char *build); void w32_crash_thread(const char *name);
 void w32_crash_heartbeat(int which); const char *w32_crash_last_path(void);
 const char *w32_crash_report(const char *kind, const char *reason, Ctx *c, uint32_t guest_pc);
+/* The game's own frame, 16 of its rows: tells a black frame from the game apart from one macOS isn't showing. */
+static void frame_brightness(id<MTLTexture> t)
+{
+    static id<MTLCommandQueue> q; if (!q) q = [layer.device newCommandQueue];
+    if (!t || t.pixelFormat != MTLPixelFormatBGRA8Unorm || t.sampleCount > 1 || t.height < 16) return;
+    NSUInteger w = t.width, h = t.height; id<MTLBuffer> b = [layer.device newBufferWithLength:w * 4 * 16 options:MTLResourceStorageModeShared];
+    id<MTLCommandBuffer> cb = [q commandBuffer]; id<MTLBlitCommandEncoder> e = [cb blitCommandEncoder];
+    for (NSUInteger k = 0; k < 16; k++) [e copyFromTexture:t sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, h * k / 16, 0) sourceSize:MTLSizeMake(w, 1, 1)
+                                                  toBuffer:b destinationOffset:w * 4 * k destinationBytesPerRow:w * 4 destinationBytesPerImage:w * 4];
+    [e endEncoding];
+    [cb addCompletedHandler:^(id<MTLCommandBuffer> c) { (void)c;
+        const uint8_t *p = b.contents; uint64_t sum = 0; int most = 0;
+        for (NSUInteger k = 0; k < w * 16; k++) { int v = p[4 * k] > p[4 * k + 1] ? p[4 * k] : p[4 * k + 1]; if (p[4 * k + 2] > v) v = p[4 * k + 2]; sum += (uint64_t)v; if (v > most) most = v; }
+        fprintf(stderr, HOST_NAME ": the game's frame: brightness %.1f of 255, brightest %d\n", (double)sum / (double)(w * 16), most); fflush(stderr); }];
+    [cb commit];
+}
 static void *render_thread(void *arg)
 {
     (void)arg; w32_crash_thread("renderer");
@@ -124,12 +143,13 @@ static void *render_thread(void *arg)
                             } else if (tex) fprintf(stderr, HOST_NAME ": screenshot: unexpected pixel format %lu\n", (unsigned long)tex.pixelFormat);
                         }
                     }
+                    if (probe_frame) { probe_frame = 0; frame_brightness(dsr_renderer_presented(r)); }
                     uint64_t t_ready = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
                     id<CAMetalDrawable> d = __atomic_load_n(&present_hold, __ATOMIC_ACQUIRE) ? nil : [layer nextDrawable];
                     id<MTLCommandBuffer> cb = d ? dsr_renderer_present_to(r, d.texture) : nil;
                     size_t ti = ds_trace_add(&frame_trace, t_ready, clock_gettime_nsec_np(CLOCK_UPTIME_RAW), 0, w, h);
                     if (cb) {
-                        [d addPresentedHandler:^(id<MTLDrawable> x) { if (x.presentedTime > 0) last_displayed = CACurrentMediaTime(); }];   /* 0: dropped */
+                        [d addPresentedHandler:^(id<MTLDrawable> x) { if (x.presentedTime > 0) { last_displayed = CACurrentMediaTime(); frames_shown++; } }];   /* 0: dropped */
                         frames_sent++; [cb presentDrawable:d]; w32_crash_heartbeat(3);
                         [cb addCompletedHandler:^(id<MTLCommandBuffer> c) { (void)c; __atomic_store_n(&H->frames_done, fno, __ATOMIC_RELEASE);
                             ds_trace_complete(&frame_trace, ti, clock_gettime_nsec_np(CLOCK_UPTIME_RAW)); }];
@@ -457,18 +477,37 @@ static void release_present(const char *why)
     if (!__atomic_load_n(&present_hold, __ATOMIC_ACQUIRE)) return;
     reattach_view(); last_displayed = CACurrentMediaTime();
     __atomic_store_n(&present_hold, 0, __ATOMIC_RELEASE);
+    if (!picture_from) picture_from = last_displayed;
     fprintf(stderr, HOST_NAME ": showing the picture (%s)\n", why); fflush(stderr);
 }
+/* What macOS and the game say about the picture, into the log: a few times after a launch and whenever the player switches
+ * apps in the first two minutes (which is how a black screen gets noticed). It was black twice with nothing logged (the cause: see main). */
+static void picture_state(const char *when)
+{
+    if (!win || test_mode || lab_mode) return;
+    NSMutableString *ws = [NSMutableString string];
+    for (NSWindow *w in NSApp.orderedWindows) if (w.visible) [ws appendFormat:@" %@%.0fx%.0f", w == win ? @"game " : @"other ", w.frame.size.width, w.frame.size.height];
+    NSView *v = win.contentView;
+    fprintf(stderr, HOST_NAME ": picture %s: sent %u, displayed %u, last %.1f s ago; active %d, key %d, full screen %d, on this Space %d, visible %d, "
+            "view attached %d, layer %.0fx%.0f in %d, hidden %d, windows front to back:%s\n", when, frames_sent, frames_shown, CACurrentMediaTime() - last_displayed,
+            NSApp.active, win.keyWindow, (win.styleMask & NSWindowStyleMaskFullScreen) != 0, win.onActiveSpace, (win.occlusionState & NSWindowOcclusionStateVisible) != 0,
+            v.layer == layer, layer.bounds.size.width, layer.bounds.size.height, layer.superlayer != nil, v.hiddenOrHasHiddenAncestor || layer.hidden, ws.UTF8String); fflush(stderr);
+    probe_frame = 1;
+}
+static void picture_switch(const char *when) { if (picture_from && CACurrentMediaTime() - picture_from < 120) picture_state(when); }
 /* Twice a second: the game sends frames to a full-screen window in front, but macOS has displayed none for 2 s. The view
- * is put into the window again, up to 5 times in a row. */
+ * is put into the window again, up to 5 times in a row. Not asked: whether macOS calls the window visible, as wrongly
+ * taking it for covered would be one way to get a black screen. */
 static void picture_watch(void)
 {
     static unsigned sent; static int busy, tries; static double tried;
     unsigned n = frames_sent; busy = n - sent >= 5 ? busy + 1 : 0; sent = n;      /* half-seconds in a row with frames sent */
     double now = CACurrentMediaTime(), dark = now - last_displayed;
+    static const int at[] = {1, 3, 6, 10, 20}; static unsigned k;
+    if (picture_from && k < sizeof at / sizeof *at && now - picture_from >= at[k]) { char t[24]; snprintf(t, sizeof t, "after %d s", at[k++]); picture_state(t); }
     if (dark < 1) tries = 0;
     if (busy < 4 || dark < 2 || now - tried < 2 || tries >= 5 || __atomic_load_n(&present_hold, __ATOMIC_ACQUIRE)) return;
-    if (!NSApp.active || !win.visible || !(win.styleMask & NSWindowStyleMaskFullScreen) || !(win.occlusionState & NSWindowOcclusionStateVisible)) return;
+    if (!NSApp.active || !win.visible || !(win.styleMask & NSWindowStyleMaskFullScreen) || !win.onActiveSpace) return;
     tried = now; tries++; reattach_view();
     fprintf(stderr, HOST_NAME ": no frame displayed for %.1f s: view attached again (%d)\n", dark, tries); fflush(stderr);
 }
@@ -683,7 +722,8 @@ static void type_text(NSString *text)
 @implementation AppDelegate
 - (void)windowDidEnterFullScreen:(NSNotification *)n { (void)n; release_present("full screen"); }
 - (void)windowDidFailToEnterFullScreen:(NSWindow *)w { (void)w; release_present("full screen refused"); }
-- (void)applicationDidBecomeActive:(NSNotification *)n { (void)n; dispatch_async(dispatch_get_main_queue(), ^{ finish_game_presentation(); }); if (win.visible && !lab_mode) capture(1); if (!test_mode) post(0x1c, 1, 0); }
+- (void)applicationWillResignActive:(NSNotification *)n { (void)n; picture_switch("on switching away"); }
+- (void)applicationDidBecomeActive:(NSNotification *)n { (void)n; picture_switch("on switching back"); dispatch_async(dispatch_get_main_queue(), ^{ finish_game_presentation(); }); if (win.visible && !lab_mode) capture(1); if (!test_mode) post(0x1c, 1, 0); }
 - (void)applicationDidResignActive:(NSNotification *)n { (void)n; capture(0); w32_di_release_all(); if (!test_mode) post(0x1c, 0, 0); }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)s { (void)s; ds_trace_save(&frame_trace); return NSTerminateNow; }
 @end
@@ -797,6 +837,10 @@ static void quick_exit_watch(void)
 int main(int argc, char **argv)
 {
     @autoreleasepool {
+        /* No window restoration. When macOS holds saved state for the app (the game crashed or was killed), AppKit silently
+         * ignores the request to show the game's window, the launch window having been up before the app finished launching:
+         * full screen was then an empty, black Space until the player switched apps. Set before NSApplication exists. */
+        [NSUserDefaults.standardUserDefaults registerDefaults:@{@"ApplePersistenceIgnoreState": @YES}];
         const char *exe = 0, *game = 0, *data = 0;
         for (int k = 1; k + 1 < argc; k += 2) {
             if (!strcmp(argv[k], "--exe")) exe = argv[k + 1];
