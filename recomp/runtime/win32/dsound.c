@@ -251,7 +251,9 @@ static void d_CreateSoundBuffer(Ctx *c)
     if (wfx) set_format(b, wfx);
     if (!b->primary) {
         if (!wfx || bytes < 4) { drop_buf(b); RET(DSERR_INVALIDPARAM, 4); }
-        b->size = bytes / b->align * b->align; b->mem = heap_alloc(w32_process_heap, 8, b->size);
+        /* whole samples, rounded up: Fallout 3 asks for uneven sizes and then fills every byte it asked for */
+        uint64_t whole = ((uint64_t)bytes + (uint32_t)b->align - 1) / (uint32_t)b->align * (uint32_t)b->align;
+        b->size = whole < 0x80000000u ? (uint32_t)whole : 0x80000000u; b->mem = heap_alloc(w32_process_heap, 8, b->size);
         if (!b->mem) { static int w; if (!w++) fprintf(stderr, "dsound: no memory for a sound of %u bytes\n", b->size); drop_buf(b); RET(DSERR_OUTOFMEMORY, 4); }
         memset(GP(b->mem), b->bits == 8 ? 0x80 : 0, b->size);
     }

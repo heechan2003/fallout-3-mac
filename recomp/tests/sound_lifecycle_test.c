@@ -34,8 +34,19 @@ int main(void) {
  /* a duplicate keeps the data alive after its original is gone, and the last release frees it */
  uint32_t a=create(4096,&hr);uint32_t mem=B(a)->mem;assert(!call(d_DuplicateSoundBuffer,3,(uint32_t[]){0,a,OUT}));uint32_t d=rt_r32(G_MEM,OUT);
  assert(B(d)->mem==mem);assert(!release(a));assert(heap_size(w32_process_heap,mem)==4096);assert(!release(d));assert(heap_size(w32_process_heap,mem)!=4096);
+ /* a size that is not whole samples (Fallout 3 pads its effects by a fifth of their length): the game may lock and fill
+  * every byte it asked for, without touching the heap block after it. 243859 is the .44 Magnum's shot */
+ for(int ch=1;ch<=2;ch++)for(uint32_t n=243840;n<243872;n++) {
+  rt_w16(G_MEM,WFX+2,ch);rt_w16(G_MEM,WFX+12,2*ch);uint32_t s=create(n,&hr);assert(hr==DS_OK&&s);
+  uint32_t next=heap_alloc(w32_process_heap,0,64);memset(G_MEM+next,0x5a,64);
+  assert(!call(b_Lock,8,(uint32_t[]){s,0,n,OUT,OUT+4,0,0,0})&&rt_r32(G_MEM,OUT+4)==n);
+  assert(!call(b_Lock,8,(uint32_t[]){s,0,0,OUT,OUT+4,OUT+8,OUT+12,DSBLOCK_ENTIREBUFFER})&&rt_r32(G_MEM,OUT+4)>=n&&!rt_r32(G_MEM,OUT+12));
+  memset(G_MEM+rt_r32(G_MEM,OUT),0xff,n);
+  assert(heap_size(w32_process_heap,next)==64&&G_MEM[next]==0x5a);assert(heap_free(w32_process_heap,next)&&!release(s));
+ }
+ rt_w16(G_MEM,WFX+2,2);rt_w16(G_MEM,WFX+12,4);
  /* no room: an error, and the slot is usable again */
  uint32_t big[64];int n=0;while(n<64&&(big[n]=create(256u<<20,&hr))&&hr==DS_OK)n++;
  assert(n>4&&n<64&&hr==DSERR_OUTOFMEMORY);while(n--)release(big[n]);assert(create(256u<<20,&hr)&&hr==DS_OK);
- printf("sound buffers: memory reclaimed over 40000 sounds (%u MB in use), duplicates and exhaustion passed\n",used>>20);
+ printf("sound buffers: memory reclaimed over 40000 sounds (%u MB in use), duplicates, uneven sizes and exhaustion passed\n",used>>20);
 }
