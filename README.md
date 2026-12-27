@@ -49,7 +49,12 @@ saves and logs are kept there too, and reinstalling does not touch them.
 
 Do not share the built app or the `recomp/work` folder: both contain the game's own code.
 
-To update, run `git pull` and the same command again.
+To update, run `git pull` and the same command again. That replaces the game copy in `~/Games/Fallout3Native/game-files`, so
+**mods you added there are deleted**. To keep them, update from that copy instead; it needs no `--patch`:
+
+```sh
+./install_fo3.sh --game-dir ~/Games/Fallout3Native/game-files
+```
 
 ## What works
 
