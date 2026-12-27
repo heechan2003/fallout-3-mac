@@ -28,6 +28,7 @@ macOS versions may work but are untested.
 - Steam's Fallout 3 is version 1.7.0.4 and the port needs 1.7.0.3, so also:
   - `brew install xdelta`
   - `patch_steam.vcdiff` from the [Fallout Anniversary Patcher](https://www.nexusmods.com/fallout3/mods/24913)
+    (free Nexus Mods account needed). Unpack the `.7z` download in Finder; that one file is all you need, not `Patcher.exe`
 
 Steam for Mac does not install Windows games. Copy the `Fallout 3` folder from a Windows PC, or download it with a tool
 that signs in to your own Steam account.
