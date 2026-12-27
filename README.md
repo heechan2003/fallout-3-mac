@@ -35,7 +35,7 @@ that signs in to your own Steam account.
 ## Install
 
 ```sh
-git clone <this repository> fallout-3-mac && cd fallout-3-mac
+git clone https://github.com/heechan2003/fallout-3-mac.git fallout-3-mac && cd fallout-3-mac
 ./install_fo3.sh --game-dir "/path/to/Fallout 3" --patch /path/to/patch_steam.vcdiff
 ```
 
