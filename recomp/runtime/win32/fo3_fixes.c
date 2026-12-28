@@ -10,11 +10,15 @@
  * Crash when the VATS target's model is unloaded while VATS shows it (travelling by console with VATS open): the
  * target's drawing (0x69ff10) leaves out dead targets, but its test for a loaded model (vtable +0x100) is always true,
  * and IsolateBodyPart (0x69ecb0) then reads through a null Get3D(). For that one call of IsDead, a target without a
- * model counts as dead, so it is not drawn. */
+ * model counts as dead, so it is not drawn.
+ *
+ * Two more are points in the recompiled code itself (tools/lift.py FO3_HOOKS, FO3_OVERRIDES): the start menu without its
+ * Downloads entry, and the game clock. */
 #include "w32.h"
 #include "edition.h"
 #ifdef FO3_EDITION
 #include <unistd.h>
+#include <time.h>
 #define AUDIO_INIT     0x00bd7dd0u                         /* the audio system's vtable (0xea8998), slot 1 */
 #define AUDIO_SHUTDOWN 0x00bd7d20u                         /* slot 2; no arguments */
 #define LOAD_RUN       0x00bd6fd0u                         /* AudioLoadTask's vtable (0xea8564), slot 1; no arguments */
@@ -56,6 +60,30 @@ static void is_dead(Ctx *c)
         c->eax = 1; c->esp += 8; return;
     }
     dead0(c);
+}
+/* The start menu's entries are { vtable, text, callback, flags }; the flags say which menu lists the entry (1 pause, 2 main,
+ * 4 the second list). Downloads belonged to Games for Windows Live, which is gone: no flags, so no menu lists it. */
+void fo3_hide_downloads(Ctx *c) { rt_w32(G_MEM, c->eax + 12, 0); }
+
+/* BSTimer::Update (thiscall; the time in ms) sets how long the last frame was. The original counts whole milliseconds and
+ * never less than 10, so above 100 fps the game ran too fast. For the game's own timer this is the real length, still at
+ * most 166 ms; a timer that is off or runs in fixed steps keeps the original. W32_TIMER=0: the original.
+ * The timer: +0 off, +4 fixed step, +0xc the frame's length in game seconds, +0x10 the time now, +0x14 the start,
+ * +0x19 no time has passed. */
+#define GAME_TIMER 0x01090ba0u
+#define TIME_SCALE 0x00f7544cu
+int fo3_timer_update(Ctx *c)
+{
+    static int off = -1; if (off < 0) { const char *e = getenv("W32_TIMER"); off = e && !strcmp(e, "0"); }
+    uint32_t t = c->ecx;
+    if (off || w32_deterministic || t != GAME_TIMER || G_MEM[t] || rt_rf32(G_MEM, t + 4) != 0) return 0;
+    static uint64_t last;                                  /* the game's main thread only */
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (last && now - last < 1000000) { usleep((useconds_t)((1000000 - (now - last)) / 1000 + 1)); now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+    double s = last ? (double)(now - last) * 1e-9 : 0.01; last = now; if (s > 0.166) s = 0.166;
+    float len = (float)s * rt_rf32(G_MEM, TIME_SCALE); memcpy(G_MEM + t + 0xc, &len, 4);
+    rt_w32(G_MEM, t + 0x10, rt_r32(G_MEM, c->esp + 4) - rt_r32(G_MEM, t + 0x14)); G_MEM[t + 0x19] = 0;
+    c->esp += 8; return 1;                                 /* its one argument is removed by the function */
 }
 static void load_run_original(Ctx *c) { usleep((useconds_t)load_delay * 1000); run0(c); }
 

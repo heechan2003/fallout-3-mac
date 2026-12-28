@@ -37,6 +37,10 @@ OVERRIDES = {             # address: description (runtime/win32/hooks.c rt_overr
     0x007663b0: 'UIButton::DisableButton: the main menu keeps its Multiplayer button (GOG 2.3 disables it)',
 }
 
+# The same for Fallout 3 1.7.0.3 (runtime/win32/fo3_fixes.c)
+FO3_HOOKS = {0x0068203a: 'the start menu: the Downloads entry is made, its flags are still to be cleared'}
+FO3_OVERRIDES = {0x0086c280: 'BSTimer::Update: the length of a frame from a precise clock'}
+
 RET_FORMS = ('repz ret', 'rep ret', 'bnd ret')
 
 class Lifter:
@@ -813,8 +817,8 @@ def main():
     if not a.tag:
         from editions import identify, PROFILES
         edition = a.game if a.game == 'fo3' else identify(a.exe, prepared=True)
-        if edition == 'fo3':                             # Fallout 3: none of the DS2 hooks apply
-            L.hooks = {}; L.overrides = {}
+        if edition == 'fo3':                             # Fallout 3: its own, none of the DS2 hooks apply
+            L.hooks = dict(FO3_HOOKS); L.overrides = dict(FO3_OVERRIDES)
         elif edition == 'broken-world':
             L.guest_flow = True
             L.hooks = dict(zip(PROFILES[edition]['hooks'], HOOKS.values()))

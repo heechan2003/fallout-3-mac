@@ -52,10 +52,14 @@ __attribute__((unused)) static void guest_format(char *out, size_t cap, uint32_t
     out[n] = 0;
 }
 int native_hook(Ctx *c, uint32_t addr);   /* native.c */
+void fo3_hide_downloads(Ctx *c); int fo3_timer_update(Ctx *c);   /* fo3_fixes.c */
 void rt_hook(Ctx *c, uint32_t addr)
 {
     if (native_hook(c, addr)) return;
     switch (addr) {
+#ifdef FO3_EDITION
+    case 0x0068203au: fo3_hide_downloads(c); break;
+#endif
     case DS2_MOOD_READ: mood_read(c); break;
     default:   /* development trace hooks (tools/lift.py DS_TRACE_HOOKS) */
         if (getenv("DS_HOOKTRACE")) fprintf(stderr, "hook %08x: eax %08x ecx %08x edx %08x ebx %08x esi %08x edi %08x | ret %08x args %08x %08x %08x %08x\n",
@@ -72,7 +76,7 @@ void rt_hook(Ctx *c, uint32_t addr)
 /* UIFrontend::TransitionToMain (0x44c2d3) ends by disabling the main menu's Multiplayer button: the GOG 2.3 release
  * shipped without multiplayer (its online service, GameSpy, is gone). The native build plays LAN and internet games
  * itself (dpnet.c), so that one call (returning to 0x44c37f) is skipped; DS2_NO_MULTIPLAYER=1 keeps the original. */
-static int keep_multiplayer_button(Ctx *c)
+__attribute__((unused)) static int keep_multiplayer_button(Ctx *c)
 {
     static int off = -1; if (off < 0) off = getenv("DS2_NO_MULTIPLAYER") != 0;
     if (off || rt_r32(G_MEM, c->esp) != 0x0044c37fu) return 0;
@@ -84,7 +88,9 @@ int rt_override(Ctx *c, uint32_t addr)
 {
     if (native_override(c, addr)) return 1;
     switch (addr) {
-#ifdef DS2_BROKEN_WORLD
+#ifdef FO3_EDITION
+    case 0x0086c280u: return fo3_timer_update(c);
+#elif defined DS2_BROKEN_WORLD
     case 0x0181d35au:
         /* BW's original allowlist omits the supported GOG base content CRC.
          * That base profile writes this CRC; without it Convert Hero

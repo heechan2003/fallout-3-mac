@@ -3,13 +3,15 @@
  * gates output (and carries the 3D listener), and secondary buffers that are rings in guest memory, mixed by the render
  * callback (any PCM rate/format, volume in 1/100 dB, pan). 3D buffers are placed relative to the listener: inverse
  * distance rolloff between their minimum and maximum distance, and an equal-power pan from the listener's right axis.
- * Effects (I3DL2 reverb) are accepted and not applied. Play and write cursors advance with the device, as Miles'
- * fragment mixer expects.
+ * ParamEq and Distortion (a voice through a speaker) are applied, dsfx.h; I3DL2 reverb is accepted and not applied.
+ * Play and write cursors advance with the device, as Miles' fragment mixer expects.
  *
- * Each buffer's guest object holds three interface pointers, each followed by the buffer's index: +0 the buffer
- * (IDirectSoundBuffer8), +8 its IDirectSound3DBuffer (the primary buffer's: IDirectSound3DListener), +16 its effect. */
+ * Each buffer's guest object holds five interface pointers, each followed by the buffer's index: +0 the buffer
+ * (IDirectSoundBuffer8), +8 its IDirectSound3DBuffer (the primary buffer's: IDirectSound3DListener), +16 its reverb,
+ * +24 its ParamEq, +32 its Distortion. */
 #include "w32.h"
 #include "host_audio.h"
+#include "dsfx.h"
 #include <math.h>
 #include <stdatomic.h>
 
@@ -21,19 +23,20 @@ typedef struct Buf {
     int ch, bits, rate, align; double gain_l, gain_r; int32_t vol, pan; uint32_t freq;
     _Atomic uint32_t play; double frac; _Atomic int playing, looping;
     int is3d, mode; float pos[3], vel[3], mind, maxd; uint32_t cone[2]; float coneor[3]; int32_t conevol;
+    Fx fx;                                              /* changed under the lock */
     FILE *dump; uint32_t dump_frames, serial;           /* W32_DSDUMP: the stream as played, before gain */
 } Buf;
 #define NBUF 512
 static Buf bufs[NBUF];
 static struct { float pos[3], vel[3], front[3], top[3], dist, rolloff, doppler; } lis = {{0}, {0}, {0, 0, 1}, {0, 1, 0}, 1, 1, 1}; static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static uint32_t vt_ds, vt_buf, vt_3d, vt_lis, vt_fx, ds_obj; static int ds_refs;
+static uint32_t vt_ds, vt_buf, vt_3d, vt_lis, vt_fx, vt_eq, vt_dist, ds_obj; static int ds_refs;
 static DsAudio * au; static _Atomic int primary_playing;
 static _Atomic uint32_t slice_max = 512;                  /* largest render the device asked for: the write cursor's lead */
 
 static Buf *B(uint32_t obj)                            /* any of a buffer's interface pointers -> the buffer */
 {
     uint32_t k = rt_r32(G_MEM, obj + 4);
-    return k < NBUF && bufs[k].used && (bufs[k].obj == obj || bufs[k].obj + 8 == obj || bufs[k].obj + 16 == obj) ? &bufs[k] : 0;
+    return k < NBUF && bufs[k].used && obj - bufs[k].obj <= 32 && (obj - bufs[k].obj) % 8 == 0 ? &bufs[k] : 0;
 }
 static float F(uint32_t v) { float f; memcpy(&f, &v, 4); return f; }
 /* the 3D gains of a buffer: distance attenuation and pan relative to the listener */
@@ -89,7 +92,8 @@ static void render(void *u, void *buffer, uint32_t frames)
             if (p0 >= nframes) p0 %= nframes;
             if (p1 >= nframes) p1 %= nframes;
             float l = sample(b, p0, 0) * (1 - t) + sample(b, p1, 0) * t, r = sample(b, p0, 1) * (1 - t) + sample(b, p1, 1) * t;
-            if (b->dump) { int16_t v[2] = {(int16_t)(l * 32767), (int16_t)(r * 32767)}; fwrite(v, 4, 1, b->dump); }
+            if (b->fx.on) { l = fx_apply(&b->fx, 0, l); r = b->ch == 2 ? fx_apply(&b->fx, 1, r) : l; }
+            if (b->dump) { int16_t v[2] = {(int16_t)(fx_clamp(l, -1, 1) * 32767), (int16_t)(fx_clamp(r, -1, 1) * 32767)}; fwrite(v, 4, 1, b->dump); }
             out[2 * i] += (float)(l * gl); out[2 * i + 1] += (float)(r * gr);
             fr += step; while (fr >= 1) { fr -= 1; pos++; }
             if (pos >= nframes) { if (b->looping) pos -= nframes; else { b->playing = 0; pos = 0; break; } }
@@ -196,7 +200,7 @@ static void b_Play(Ctx *c)
     if (start_output()) RET(DSERR_GENERIC, 4);
     b->looping = (ARG(3) & DSBPLAY_LOOPING) != 0;
     if (b->primary) primary_playing = 1; else b->playing = 1;
-    LOG("play %s looping %d\n", b->primary ? "primary" : "secondary", b->looping);
+    LOG("play %s looping %d, volume %.1f dB%s\n", b->primary ? "primary" : "secondary", b->looping, b->vol / 100.0, b->fx.on ? ", with effects" : "");
     RET(DS_OK, 4);
 }
 static void b_SetCurrentPosition(Ctx *c) { Buf *b = B(ARG(0)); if (!b || b->primary) RET(DSERR_INVALIDPARAM, 2); b->play = ARG(1) % (b->size ? b->size : 1) / b->align * b->align; b->frac = 0; RET(DS_OK, 2); }
@@ -234,10 +238,11 @@ static uint32_t new_buf(Buf **out)
     int k = 0; while (k < NBUF && bufs[k].used) k++;
     if (k == NBUF) { pthread_mutex_unlock(&lock); static int w; if (!w++) fprintf(stderr, "dsound: more than %d sound buffers\n", NBUF); return 0; }
     Buf *b = &bufs[k]; uint32_t keep = b->obj; memset(b, 0, sizeof *b); b->used = 1; b->refs = 1; b->mind = 1; b->maxd = 1e9f; set_gain(b);
-    b->obj = keep ? keep : heap_alloc(w32_process_heap, 8, 24);           /* a slot's object is reused with it */
+    b->obj = keep ? keep : heap_alloc(w32_process_heap, 8, 40);           /* a slot's object is reused with it */
     if (!b->obj) { b->used = 0; pthread_mutex_unlock(&lock); return 0; }
-    for (uint32_t i = 0; i < 3; i++) rt_w32(G_MEM, b->obj + 8 * i + 4, (uint32_t)k);
+    for (uint32_t i = 0; i < 5; i++) rt_w32(G_MEM, b->obj + 8 * i + 4, (uint32_t)k);
     rt_w32(G_MEM, b->obj, vt_buf); rt_w32(G_MEM, b->obj + 8, vt_3d); rt_w32(G_MEM, b->obj + 16, vt_fx);
+    rt_w32(G_MEM, b->obj + 24, vt_eq); rt_w32(G_MEM, b->obj + 32, vt_dist);
     pthread_mutex_unlock(&lock);
     *out = b; return b->obj;
 }
@@ -283,9 +288,17 @@ static void d_SetSpeakerConfig(Ctx *c) { RET(DS_OK, 2); }
 static void d_Initialize(Ctx *c) { RET(DS_OK, 2); }
 
 /* ---- IDirectSoundBuffer8 additions ---- */
-static void b_SetFX(Ctx *c)                             /* (count, DSEFFECTDESC *, results *): accepted, not applied */
+enum { GUID_PARAMEQ = 0x120ced89, GUID_DISTORTION = 0xef114c90u };      /* the first words of GUID_DSFX_STANDARD_... */
+static void b_SetFX(Ctx *c)                             /* (count, DSEFFECTDESC *, results *); no effects: count 0 */
 {
-    uint32_t n = ARG(1), res = ARG(3);
+    Buf *b = B(ARG(0)); uint32_t n = ARG(1), desc = ARG(2), res = ARG(3); int on = 0;
+    if (!b || (n && !desc)) RET(DSERR_INVALIDPARAM, 4);
+    for (uint32_t k = 0; k < n; k++) {                  /* 32 bytes each: size, flags, the effect's GUID, reserved */
+        uint32_t g = rt_r32(G_MEM, desc + 32 * k + 8); on |= g == GUID_PARAMEQ ? FX_EQ : g == GUID_DISTORTION ? FX_DIST : 0;
+    }
+    static int off = -1; if (off < 0) { const char *e = getenv("W32_DSFX"); off = e && !strcmp(e, "0"); }   /* W32_DSFX=0: without effects */
+    pthread_mutex_lock(&lock); fx_reset(&b->fx, off ? 0 : on, OUT_RATE); pthread_mutex_unlock(&lock);
+    LOG("SetFX %u effects:%s%s\n", n, on & FX_EQ ? " ParamEq" : "", on & FX_DIST ? " Distortion" : "");
     for (uint32_t k = 0; res && k < n; k++) rt_w32(G_MEM, res + 4 * k, 2 /* DSFXR_LOCSOFTWARE */);
     RET(DS_OK, 4);
 }
@@ -293,7 +306,8 @@ static void b_AcquireResources(Ctx *c) { uint32_t n = ARG(2), res = ARG(3); for 
 static void b_GetObjectInPath(Ctx *c)                   /* (object guid, index, interface iid, out): the effect's interface */
 {
     Buf *b = B(ARG(0)); if (!b || !ARG(4)) RET(DSERR_INVALIDPARAM, 5);
-    rt_w32(G_MEM, ARG(4), b->obj + 16); b->refs++; RET(DS_OK, 5);
+    uint32_t g = ARG(1) ? rt_r32(G_MEM, ARG(1)) : 0;
+    rt_w32(G_MEM, ARG(4), b->obj + (g == GUID_PARAMEQ ? 24 : g == GUID_DISTORTION ? 32 : 16)); b->refs++; RET(DS_OK, 5);
 }
 /* ---- IDirectSound3DBuffer ---- */
 static void t_GetAllParameters(Ctx *c)
@@ -360,6 +374,19 @@ static void x_SetPreset(Ctx *c) { RET(DS_OK, 2); }
 static void x_GetPreset(Ctx *c) { rt_w32(G_MEM, ARG(1), 0); RET(DS_OK, 2); }
 static void x_SetQuality(Ctx *c) { RET(DS_OK, 2); }
 static void x_GetQuality(Ctx *c) { rt_w32(G_MEM, ARG(1), 0); RET(DS_OK, 2); }
+/* ---- IDirectSoundFXParamEq, IDirectSoundFXDistortion ---- */
+static void fx_set(Ctx *c, size_t at, size_t n)
+{
+    Buf *b = B(ARG(0)); if (!b || !ARG(1)) RET(DSERR_INVALIDPARAM, 2);
+    float *p = (float *)((char *)&b->fx + at);
+    pthread_mutex_lock(&lock); memcpy(p, GP(ARG(1)), n); fx_update(&b->fx, OUT_RATE); pthread_mutex_unlock(&lock);
+    LOG("effect parameters %g %g %g ...\n", p[0], p[1], p[2]); RET(DS_OK, 2);
+}
+static void fx_get(Ctx *c, size_t at, size_t n) { Buf *b = B(ARG(0)); if (!b || !ARG(1)) RET(DSERR_INVALIDPARAM, 2); memcpy(GP(ARG(1)), (char *)&b->fx + at, n); RET(DS_OK, 2); }
+static void e_SetAllParameters(Ctx *c) { fx_set(c, offsetof(Buf, fx.eq) - offsetof(Buf, fx), 12); }
+static void e_GetAllParameters(Ctx *c) { fx_get(c, offsetof(Buf, fx.eq) - offsetof(Buf, fx), 12); }
+static void o_SetAllParameters(Ctx *c) { fx_set(c, offsetof(Buf, fx.dist) - offsetof(Buf, fx), 20); }
+static void o_GetAllParameters(Ctx *c) { fx_get(c, offsetof(Buf, fx.dist) - offsetof(Buf, fx), 20); }
 
 static uint32_t vtable(const char *iface, void (*const *fns)(Ctx *), int n)
 {
@@ -383,10 +410,13 @@ IMPL(dsound, DirectSoundCreate)
             l_SetOrientation, l_SetPosition, l_SetRolloffFactor, l_SetVelocity, l_CommitDeferredSettings };
         static void (*const fx[])(Ctx *) = { b_QueryInterface, b_AddRef, b_Release, x_SetAllParameters, x_GetAllParameters, x_SetPreset, x_GetPreset,
             x_SetQuality, x_GetQuality };
+        static void (*const eq[])(Ctx *) = { b_QueryInterface, b_AddRef, b_Release, e_SetAllParameters, e_GetAllParameters };
+        static void (*const di[])(Ctx *) = { b_QueryInterface, b_AddRef, b_Release, o_SetAllParameters, o_GetAllParameters };
         _Static_assert(sizeof ds / sizeof *ds == 12 && sizeof bf / sizeof *bf == 24 && sizeof td / sizeof *td == 21 && sizeof ls / sizeof *ls == 18 &&
                        sizeof fx / sizeof *fx == 9, "vtable sizes");
         vt_ds = vtable("IDirectSound8", ds, 12); vt_buf = vtable("IDirectSoundBuffer8", bf, 24); vt_3d = vtable("IDirectSound3DBuffer", td, 21);
         vt_lis = vtable("IDirectSound3DListener", ls, 18); vt_fx = vtable("IDirectSoundFXI3DL2Reverb", fx, 9);
+        vt_eq = vtable("IDirectSoundFXParamEq", eq, 5); vt_dist = vtable("IDirectSoundFXDistortion", di, 5);
         ds_obj = heap_alloc(w32_process_heap, 8, 8); rt_w32(G_MEM, ds_obj, vt_ds);
     }
     { const char *m = getenv("W32_DSOUND"); if (m && !strcmp(m, "0")) RET(DSERR_GENERIC, 3); }   /* W32_DSOUND=0: Miles uses waveOut */

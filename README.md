@@ -60,7 +60,7 @@ To update, run `git pull` and the same command again. That replaces the game cop
 
 - New game, dialogue, combat, VATS with the kill camera, the Pip-Boy, containers, terminals, saving and loading
 - Interiors and exteriors of the main game and of all five add-ons
-- Music, voices and sound effects
+- Music, voices and sound effects, with the speaker sound on intercom voices
 - 60 fps on the M1 Air at 1440x900 with 4x antialiasing, with short dips when arriving somewhere new
 
 The main story and the add-ons' quests have not been played from start to finish.
@@ -69,6 +69,7 @@ The main story and the add-ons' quests have not been played from start to finish
 
 - Mods that need FOSE do not work. Other mods are untested.
 - Now and then VATS does not open on the first press.
+- Room echo (reverb) is not played. The intercom effect is a close match by measurement, not a copy of Windows'.
 - The first launch compiles the game's shaders in the background for a minute or two, which can cause brief stutters.
 
 ## If something goes wrong

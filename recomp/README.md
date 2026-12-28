@@ -58,10 +58,12 @@ tests/fo3_soak.py <session> <minutes> [seed]        # a long tour in a running s
 `DS_TEST=1` runs in a background window without the launch window or mouse capture, and `W32_AUDIO_MUTE=1` mutes it.
 `DS_RESOLUTION=WxH` sets the size. Logs: `D3D9_LOG=1|2` (Direct3D calls), `D3D9_FPS=1`, `W32_TRACE=<file>` (every Windows
 call), `W32_SEHLOG=1` (exceptions), `W32_VMLOG=1`, `W32_REGLOG=1` (registry keys not found), `W32_AUDIOLOG=1` (sound level each
-second). Crash and hang reports go to `<data>/CrashReports`.
+second), `W32_DSLOG=1` (sound buffers and effects). `W32_DSFX=0` turns the intercom effect off and `W32_TIMER=0` brings back
+the game's own clock (at least 10 ms a frame). Crash and hang reports go to `<data>/CrashReports`.
 
 ## Known gaps
 
 - C++ exceptions that the game catches and continues from are not implemented.
+- DirectSound's I3DL2 reverb is accepted but not rendered.
 - The x87 tag word is not modelled, and transcendental functions use the host's maths library.
 - NaNs made by SSE maths come out positive instead of negative.
