@@ -20,6 +20,9 @@ typedef struct Dev {
 } Dev;
 static pthread_mutex_t di_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t keys[256], mbuttons[8];
+/* Pressed since the game last read the state. It reads once a frame, so a tap that began and ended in between (a tap on a
+ * trackpad takes a few ms) would never be seen: it is shown as down for one read. */
+static uint8_t keys_hit[256], mbuttons_hit[8];
 static Dev *kbd, *mouse; static uint32_t seq;
 static uint32_t vt_di, vt_dev, di_obj;
 
@@ -37,7 +40,7 @@ void w32_di_key(int dik, int down)
     if (dik <= 0 || dik > 255) return;
     pthread_mutex_lock(&di_lock);
     uint8_t v = down ? 0x80 : 0;
-    if (keys[dik] != v) { keys[dik] = v; enqueue(kbd, (uint32_t)dik, v); }
+    if (keys[dik] != v) { keys[dik] = v; if (down) keys_hit[dik] = v; enqueue(kbd, (uint32_t)dik, v); }
     pthread_mutex_unlock(&di_lock);
 }
 void w32_di_mouse_move(int dx, int dy)
@@ -57,17 +60,18 @@ void w32_di_mouse_button(int b, int down)
     if (b < 0 || b > 7) return;
     pthread_mutex_lock(&di_lock);
     uint8_t v = down ? 0x80 : 0;
-    if (mbuttons[b] != v) { mbuttons[b] = v; enqueue(mouse, 12u + (uint32_t)b, v); }
+    if (mbuttons[b] != v) { mbuttons[b] = v; if (down) mbuttons_hit[b] = v; enqueue(mouse, 12u + (uint32_t)b, v); }
     pthread_mutex_unlock(&di_lock);
 }
 void w32_di_release_all(void)                                       /* focus lost: every key and button up */
 {
     for (int k = 1; k < 256; k++) if (keys[k]) w32_di_key(k, 0);
     for (int b = 0; b < 8; b++) if (mbuttons[b]) w32_di_mouse_button(b, 0);
+    pthread_mutex_lock(&di_lock); memset(keys_hit, 0, sizeof keys_hit); memset(mbuttons_hit, 0, sizeof mbuttons_hit); pthread_mutex_unlock(&di_lock);
 }
 
 /* ---- IDirectInputDevice8A ---- */
-static Dev *dev_of(Ctx *c) { return *(Dev **)GP(ARG(0) + 4); }
+static Dev *dev_of(Ctx *c) { Dev *d; memcpy(&d, GP(ARG(0) + 4), sizeof d); return d; }
 static void d_QueryInterface(Ctx *c) { rt_w32(G_MEM, ARG(2), ARG(0)); RET(DI_OK, 3); }
 static void d_AddRef(Ctx *c) { RET(1, 1); }
 static void d_Release(Ctx *c) { RET(0, 1); }
@@ -97,7 +101,7 @@ static void d_SetProperty(Ctx *c)                     /* DIPROPDWORD: header (16
 static void d_Acquire(Ctx *c)
 {
     Dev *d = dev_of(c); pthread_mutex_lock(&di_lock);
-    int was = d->acquired; d->acquired = 1; if (!was) { d->qh = d->qt = 0; d->dx = d->dy = d->dz = 0; }
+    int was = d->acquired; d->acquired = 1; if (!was) { d->qh = d->qt = 0; d->dx = d->dy = d->dz = 0; if (d->mouse) memset(mbuttons_hit, 0, sizeof mbuttons_hit); else memset(keys_hit, 0, sizeof keys_hit); }
     pthread_mutex_unlock(&di_lock); RET(was ? 1u /* S_FALSE */ : DI_OK, 1);
 }
 static void d_Unacquire(Ctx *c) { Dev *d = dev_of(c); pthread_mutex_lock(&di_lock); d->acquired = 0; pthread_mutex_unlock(&di_lock); RET(DI_OK, 1); }
@@ -106,11 +110,14 @@ static void d_GetDeviceState(Ctx *c)                  /* keyboard: 256 bytes; mo
     Dev *d = dev_of(c); uint32_t n = ARG(1), p = ARG(2);
     if (!d->acquired) RET(DIERR_NOTACQUIRED, 3);
     pthread_mutex_lock(&di_lock);
-    if (!d->mouse) memcpy(GP(p), keys, n < 256 ? n : 256);
-    else {
+    if (!d->mouse) {
+        for (uint32_t k = 0; k < n && k < 256; k++) G_MEM[p + k] = keys[k] | keys_hit[k];
+        memset(keys_hit, 0, sizeof keys_hit);
+    } else {
         int32_t v[3] = {d->dx, d->dy, d->dz}; d->dx = d->dy = d->dz = 0;
         memset(GP(p), 0, n); memcpy(GP(p), v, n < 12 ? n : 12);
-        if (n > 12) memcpy(GP(p + 12), mbuttons, n - 12 < 8 ? n - 12 : 8);
+        for (uint32_t k = 0; k + 12 < n && k < 8; k++) G_MEM[p + 12 + k] = mbuttons[k] | mbuttons_hit[k];
+        memset(mbuttons_hit, 0, sizeof mbuttons_hit);
     }
     pthread_mutex_unlock(&di_lock); RET(DI_OK, 3);
 }

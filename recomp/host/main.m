@@ -646,7 +646,8 @@ static void fo3_prefs(const char *drive, const char *game)
     fprintf(stderr, "%s: FalloutPrefs.ini at %dx%d\n", DS2_TITLE, w, h);
 }
 /* Havok steps at most fMaxTime seconds per frame (Fallout_default.ini: 0.016, made for 60 fps); above that physics jitter
- * and objects fly, so Fallout.ini (the engine's copy; any case) gets 1 / the frame cap (unlimited: the display's rate) */
+ * and objects fly, so Fallout.ini (the engine's copy; any case) gets 1 / the frame cap (unlimited: the display's rate).
+ * In play fo3_fixes.c sets it for every frame; this is what W32_TIMER=0 runs with */
 static void fo3_havok(const char *drive, const char *game)
 {
     const char *cap = getenv("DSR_FPSCAP"); double fps = cap ? atof(cap) : 60;

@@ -13,7 +13,7 @@
  * model counts as dead, so it is not drawn.
  *
  * Two more are points in the recompiled code itself (tools/lift.py FO3_HOOKS, FO3_OVERRIDES): the start menu without its
- * Downloads entry, and the game clock. */
+ * Downloads entry, and the game clock with what depends on it. */
 #include "w32.h"
 #include "edition.h"
 #ifdef FO3_EDITION
@@ -66,23 +66,50 @@ static void is_dead(Ctx *c)
 void fo3_hide_downloads(Ctx *c) { rt_w32(G_MEM, c->eax + 12, 0); }
 
 /* BSTimer::Update (thiscall; the time in ms) sets how long the last frame was. The original counts whole milliseconds and
- * never less than 10, so above 100 fps the game ran too fast. For the game's own timer this is the real length, still at
- * most 166 ms; a timer that is off or runs in fixed steps keeps the original. W32_TIMER=0: the original.
+ * never less than 10 (it sleeps the rest), so above 100 fps the game ran too fast. Here it is the real length, still at
+ * most 166 ms. The game's own timer, the HUD's and the 3D menu items' all come here; a timer that is off or runs in fixed
+ * steps, and a timer's first call, keep the original. W32_TIMER=0: the original for all, and none of the below.
  * The timer: +0 off, +4 fixed step, +0xc the frame's length in game seconds, +0x10 the time now, +0x14 the start,
  * +0x19 no time has passed. */
 #define GAME_TIMER 0x01090ba0u
-#define TIME_SCALE 0x00f7544cu
+#define TIME_SCALE 0x00f7544cu                             /* slow motion: game seconds in a real one */
+#define HAVOK_STEP 0x010f2be8u                             /* fMaxTime:HAVOK, real seconds */
+#define HAVOK_LEFT 0x010f2a70u                             /* time not simulated yet, game seconds */
+#define CARRY_PULL 0x00f621b4u                             /* fZKeyComplexHelperScale */
+/* Two things that go by the frame, for the frame of s seconds that begins.
+ * Physics: the game simulates (time left + this frame) in whole steps of fMaxTime, at most three, and keeps the rest for
+ * later, so a fixed step gives some frames two steps and some none. Up to a tenth over 1/60 s the step is all there is to
+ * simulate: one step every frame and nothing left. Slower than that, the game's own 1/60.
+ * A carried object is pulled towards the hand by a fixed amount each frame, made for 60 fps: less when frames are shorter. */
+static void frame_steps(double s)
+{
+    float scale = rt_rf32(G_MEM, TIME_SCALE), left = rt_rf32(G_MEM, HAVOK_LEFT), step = 1 / 60.0f;
+    double all = s + (scale > 0.001f && left > 0 ? left / scale : 0);
+    if (all <= 1.1 / 60) step = (float)all;
+    memcpy(G_MEM + HAVOK_STEP, &step, 4);
+    static float base, set; float v = rt_rf32(G_MEM, CARRY_PULL);
+    if (v != set) base = v;                                /* the game's own value: at the start, or set since */
+    set = base * (s < 1 / 60.0 ? (float)(s * 60) : 1); memcpy(G_MEM + CARRY_PULL, &set, 4);
+}
 int fo3_timer_update(Ctx *c)
 {
     static int off = -1; if (off < 0) { const char *e = getenv("W32_TIMER"); off = e && !strcmp(e, "0"); }
     uint32_t t = c->ecx;
-    if (off || w32_deterministic || t != GAME_TIMER || G_MEM[t] || rt_rf32(G_MEM, t + 4) != 0) return 0;
-    static uint64_t last;                                  /* the game's main thread only */
+    if (off || w32_deterministic || G_MEM[t] || rt_rf32(G_MEM, t + 4) != 0) return 0;
+    static struct { uint32_t timer; uint64_t last; } seen[16];   /* a timer belongs to one thread; its slot is claimed atomically */
+    uint64_t *last = 0;
+    for (int k = 0; k < 16 && !last; k++) {
+        uint32_t who = 0;
+        if (__atomic_compare_exchange_n(&seen[k].timer, &who, t, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) || who == t) last = &seen[k].last;
+    }
+    if (!last) return 0;
     uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-    if (last && now - last < 1000000) { usleep((useconds_t)((1000000 - (now - last)) / 1000 + 1)); now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
-    double s = last ? (double)(now - last) * 1e-9 : 0.01; last = now; if (s > 0.166) s = 0.166;
+    if (!*last) { *last = now; return 0; }
+    if (now - *last < 1000000) { usleep((useconds_t)((1000000 - (now - *last)) / 1000 + 1)); now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+    double s = (double)(now - *last) * 1e-9; *last = now; if (s > 0.166) s = 0.166;
     float len = (float)s * rt_rf32(G_MEM, TIME_SCALE); memcpy(G_MEM + t + 0xc, &len, 4);
     rt_w32(G_MEM, t + 0x10, rt_r32(G_MEM, c->esp + 4) - rt_r32(G_MEM, t + 0x14)); G_MEM[t + 0x19] = 0;
+    if (t == GAME_TIMER) frame_steps(s);
     c->esp += 8; return 1;                                 /* its one argument is removed by the function */
 }
 static void load_run_original(Ctx *c) { usleep((useconds_t)load_delay * 1000); run0(c); }

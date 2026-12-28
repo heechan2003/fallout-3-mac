@@ -59,7 +59,7 @@ tests/fo3_soak.py <session> <minutes> [seed]        # a long tour in a running s
 `DS_RESOLUTION=WxH` sets the size. Logs: `D3D9_LOG=1|2` (Direct3D calls), `D3D9_FPS=1`, `W32_TRACE=<file>` (every Windows
 call), `W32_SEHLOG=1` (exceptions), `W32_VMLOG=1`, `W32_REGLOG=1` (registry keys not found), `W32_AUDIOLOG=1` (sound level each
 second), `W32_DSLOG=1` (sound buffers and effects). `W32_DSFX=0` turns the intercom effect off and `W32_TIMER=0` brings back
-the game's own clock (at least 10 ms a frame). Crash and hang reports go to `<data>/CrashReports`.
+the game's own clock (at least 10 ms a frame) and fixed physics step. Crash and hang reports go to `<data>/CrashReports`.
 
 ## Known gaps
 
