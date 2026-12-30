@@ -6,15 +6,18 @@ for spec in sys.argv[2:]:
     tag, rel = spec.split('=', 1)
     imgs.append((tag, rel, json.load(open(os.path.join(out, (tag + '_' if tag else '') + 'image.json')))))
 fns = sorted(f for _, _, j in imgs for f in j['functions'])
+regs = {bool(j.get('regs')) for _, _, j in imgs}; assert len(regs) == 1, 'all images must be lifted with --regs, or none'
+regs = regs.pop(); floats = {f for _, _, j in imgs for f in j.get('floats', ())}         # these return a double: the table has a wrapper
+name = lambda x: '%s_%08x' % ('w' if x in floats else 'f', x)
 imps = []
 for tag, rel, j in sorted(imgs, key=lambda t: t[2]['imp_base']):
     assert j['imp_base'] == len(imps), 'import bases must be contiguous'
     imps += j['imports']
 with open(os.path.join(out, 'fntab.c'), 'w') as t:
     t.write('#include "rt.h"\n')
-    t.writelines('void f_%08x(Ctx *c);\n' % x for x in fns)
+    t.writelines(('RT_CC RV %s(RT_PARAMS_RAW);\n' if regs else 'void %s(Ctx *c);\n') % name(x) for x in fns)
     t.write('const struct rt_fn { uint32_t addr; GuestFn fn; } rt_fntab[] = {\n')
-    t.writelines('    {0x%08xu, f_%08x},\n' % (x, x) for x in fns)
+    t.writelines('    {0x%08xu, %s},\n' % (x, name(x)) for x in fns)
     t.write('};\nconst unsigned rt_fntab_n = %d;\n' % len(fns))
     t.write('const struct rt_imp { uint32_t iat; const char *name; } rt_imptab[] = {\n')
     t.writelines('    {0x%08xu, "%s"},\n' % (va, n) for va, n in imps)

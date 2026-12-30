@@ -112,8 +112,8 @@ static int lifted_code(void *p)
 static void on_fault(int sig, siginfo_t *si, void *uc)
 {
     uint8_t *a = (uint8_t *)si->si_addr; Ctx *c = w32_cur_ctx;
-    if (c && G_MEM && a >= G_MEM && a < G_MEM + (1ull << 32)) {
-        uint32_t ga = (uint32_t)(a - G_MEM);
+    if (c && G_MEM && a >= G_MEM - RT_GUARD && a < G_MEM + (1ull << 32) + RT_GUARD) {
+        uint32_t ga = (uint32_t)(a - G_MEM);        /* in a guard: wraps, as the address does on x86 */
         #if defined(__linux__) && defined(__x86_64__)
         ucontext_t *u = uc;
         uint32_t write = (u->uc_mcontext.gregs[REG_ERR] >> 1) & 1;

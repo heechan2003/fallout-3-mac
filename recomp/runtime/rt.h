@@ -27,6 +27,10 @@ static inline double rt_fscale(double value, double exponent) {
 }
 
 extern uint8_t *G_MEM;                         /* guest address 0 */
+/* Recompiled code adds a displacement below 32 KB to a register in 64 bits (lift.py near()), so a bad pointer can reach
+ * that far outside the region, where 32-bit arithmetic wraps: no-access areas on both sides make it fault all the same. */
+#define RT_GUARD 0x10000u
+uint8_t *rt_reserve_memory(void);              /* the 4 GB region with its guards; 0: failed */
 
 typedef struct LFs { uint32_t op, a, b, r, cin, eflags, df; } LFs;
 typedef union X128 {                           /* an SSE register (lanes of each width) */
@@ -43,6 +47,8 @@ typedef struct Ctx {
     uint32_t mxcsr;                            /* SSE control/status (0x1f80 at thread start) */
     X128 xmm[8];                               /* SSE registers: kept in the context, not in locals */
     uint64_t mm[8];                            /* MMX registers (not aliased onto the x87 stack in this model) */
+    struct RtSehPad *pads;                     /* the landing pads of this thread's __except blocks (rt_seh_push) */
+    void *ti;                                  /* crash.c: this thread's record, found once */
 } Ctx;
 
 /* ---- memory (memcpy: guest accesses may be unaligned) ----
@@ -52,54 +58,68 @@ typedef struct Ctx {
  * lock: another thread then takes the lock and reads half-updated data. So 8/16/32-bit integer loads are acquires and
  * stores releases (LDAPR/STLR when aligned; an unaligned access is copied with a fence), which is where locks, flags and
  * pointers live. Float and 64-bit accesses stay plain: they are ordered by the integer accesses around them. */
+#ifdef RT_REGARGS
+typedef uint64_t rt_addr;                      /* a guest address; tools/lift.py near() adds small displacements in 64 bits */
+#else
+typedef uint32_t rt_addr;
+#endif
 #ifdef RT_TSO
 #define RT_ALD(T, p) __atomic_load_n((const T *)(p), __ATOMIC_ACQUIRE)
 #define RT_AST(T, p, v) __atomic_store_n((T *)(p), (v), __ATOMIC_RELEASE)
-static inline uint32_t rt_r8 (const uint8_t *M, uint32_t a) { return RT_ALD(uint8_t, M + a); }
-static inline uint32_t rt_r16(const uint8_t *M, uint32_t a) { const uint8_t *p = M + a; if (!((uintptr_t)p & 1)) return RT_ALD(uint16_t, p);
+static inline uint32_t rt_r8 (const uint8_t *M, rt_addr a) { return RT_ALD(uint8_t, M + a); }
+static inline uint32_t rt_r16(const uint8_t *M, rt_addr a) { const uint8_t *p = M + a; if (!((uintptr_t)p & 1)) return RT_ALD(uint16_t, p);
                                                                uint16_t v; memcpy(&v, p, 2); __atomic_thread_fence(__ATOMIC_ACQUIRE); return v; }
-static inline uint32_t rt_r32(const uint8_t *M, uint32_t a) { const uint8_t *p = M + a; if (!((uintptr_t)p & 3)) return RT_ALD(uint32_t, p);
+static inline uint32_t rt_r32(const uint8_t *M, rt_addr a) { const uint8_t *p = M + a; if (!((uintptr_t)p & 3)) return RT_ALD(uint32_t, p);
                                                                uint32_t v; memcpy(&v, p, 4); __atomic_thread_fence(__ATOMIC_ACQUIRE); return v; }
-static inline void rt_w8 (uint8_t *M, uint32_t a, uint32_t v) { RT_AST(uint8_t, M + a, (uint8_t)v); }
-static inline void rt_w16(uint8_t *M, uint32_t a, uint32_t v) { uint8_t *p = M + a; uint16_t x = (uint16_t)v; if (!((uintptr_t)p & 1)) { RT_AST(uint16_t, p, x); return; }
+static inline void rt_w8 (uint8_t *M, rt_addr a, uint32_t v) { RT_AST(uint8_t, M + a, (uint8_t)v); }
+static inline void rt_w16(uint8_t *M, rt_addr a, uint32_t v) { uint8_t *p = M + a; uint16_t x = (uint16_t)v; if (!((uintptr_t)p & 1)) { RT_AST(uint16_t, p, x); return; }
                                                                  __atomic_thread_fence(__ATOMIC_RELEASE); memcpy(p, &x, 2); }
-static inline void rt_w32(uint8_t *M, uint32_t a, uint32_t v) { uint8_t *p = M + a; if (!((uintptr_t)p & 3)) { RT_AST(uint32_t, p, v); return; }
+static inline void rt_w32(uint8_t *M, rt_addr a, uint32_t v) { uint8_t *p = M + a; if (!((uintptr_t)p & 3)) { RT_AST(uint32_t, p, v); return; }
                                                                  __atomic_thread_fence(__ATOMIC_RELEASE); memcpy(p, &v, 4); }
 #else
-static inline uint32_t rt_r8 (const uint8_t *M, uint32_t a) { return M[a]; }
-static inline uint32_t rt_r16(const uint8_t *M, uint32_t a) { uint16_t v; memcpy(&v, M + a, 2); return v; }
-static inline uint32_t rt_r32(const uint8_t *M, uint32_t a) { uint32_t v; memcpy(&v, M + a, 4); return v; }
-static inline void rt_w8 (uint8_t *M, uint32_t a, uint32_t v) { M[a] = (uint8_t)v; }
-static inline void rt_w16(uint8_t *M, uint32_t a, uint32_t v) { uint16_t x = (uint16_t)v; memcpy(M + a, &x, 2); }
-static inline void rt_w32(uint8_t *M, uint32_t a, uint32_t v) { memcpy(M + a, &v, 4); }
+static inline uint32_t rt_r8 (const uint8_t *M, rt_addr a) { return M[a]; }
+static inline uint32_t rt_r16(const uint8_t *M, rt_addr a) { uint16_t v; memcpy(&v, M + a, 2); return v; }
+static inline uint32_t rt_r32(const uint8_t *M, rt_addr a) { uint32_t v; memcpy(&v, M + a, 4); return v; }
+static inline void rt_w8 (uint8_t *M, rt_addr a, uint32_t v) { M[a] = (uint8_t)v; }
+static inline void rt_w16(uint8_t *M, rt_addr a, uint32_t v) { uint16_t x = (uint16_t)v; memcpy(M + a, &x, 2); }
+static inline void rt_w32(uint8_t *M, rt_addr a, uint32_t v) { memcpy(M + a, &v, 4); }
 #endif
-static inline uint64_t rt_r64(const uint8_t *M, uint32_t a) { uint64_t v; memcpy(&v, M + a, 8); return v; }
-static inline float    rt_rf32(const uint8_t *M, uint32_t a) { float v; memcpy(&v, M + a, 4); return v; }
-static inline double   rt_rf64(const uint8_t *M, uint32_t a) { double v; memcpy(&v, M + a, 8); return v; }
-static inline void rt_w64(uint8_t *M, uint32_t a, uint64_t v) { memcpy(M + a, &v, 8); }
-static inline void rt_wf32(uint8_t *M, uint32_t a, float v) { memcpy(M + a, &v, 4); }
-static inline void rt_wf64(uint8_t *M, uint32_t a, double v) { memcpy(M + a, &v, 8); }
-#define R8(a)      rt_r8(M, (uint32_t)(a))
-#define R16(a)     rt_r16(M, (uint32_t)(a))
-#define R32(a)     rt_r32(M, (uint32_t)(a))
-#define R64(a)     rt_r64(M, (uint32_t)(a))
-#define RF32(a)    rt_rf32(M, (uint32_t)(a))
-#define RF64(a)    rt_rf64(M, (uint32_t)(a))
-#define W8(a, v)   rt_w8(M, (uint32_t)(a), (v))
-#define W16(a, v)  rt_w16(M, (uint32_t)(a), (v))
-#define W32(a, v)  rt_w32(M, (uint32_t)(a), (v))
-#define W64(a, v)  rt_w64(M, (uint32_t)(a), (v))
-#define WF32(a, v) rt_wf32(M, (uint32_t)(a), (v))
-#define WF64(a, v) rt_wf64(M, (uint32_t)(a), (v))
+static inline uint64_t rt_r64(const uint8_t *M, rt_addr a) { uint64_t v; memcpy(&v, M + a, 8); return v; }
+static inline float    rt_rf32(const uint8_t *M, rt_addr a) { float v; memcpy(&v, M + a, 4); return v; }
+static inline double   rt_rf64(const uint8_t *M, rt_addr a) { double v; memcpy(&v, M + a, 8); return v; }
+static inline void rt_w64(uint8_t *M, rt_addr a, uint64_t v) { memcpy(M + a, &v, 8); }
+static inline void rt_wf32(uint8_t *M, rt_addr a, float v) { memcpy(M + a, &v, 4); }
+static inline void rt_wf64(uint8_t *M, rt_addr a, double v) { memcpy(M + a, &v, 8); }
+#define R8(a)      rt_r8(M, (rt_addr)(a))
+#define R16(a)     rt_r16(M, (rt_addr)(a))
+#define R32(a)     rt_r32(M, (rt_addr)(a))
+#define R64(a)     rt_r64(M, (rt_addr)(a))
+#define RF32(a)    rt_rf32(M, (rt_addr)(a))
+#define RF64(a)    rt_rf64(M, (rt_addr)(a))
+#define W8(a, v)   rt_w8(M, (rt_addr)(a), (v))
+#define W16(a, v)  rt_w16(M, (rt_addr)(a), (v))
+#define W32(a, v)  rt_w32(M, (rt_addr)(a), (v))
+#define W64(a, v)  rt_w64(M, (rt_addr)(a), (v))
+#define WF32(a, v) rt_wf32(M, (rt_addr)(a), (v))
+#define WF64(a, v) rt_wf64(M, (rt_addr)(a), (v))
 /* this thread's own stack (lift.py stack()): plain accesses even under RT_TSO */
-static inline uint32_t rt_r32s(const uint8_t *M, uint32_t a) { uint32_t v; memcpy(&v, M + a, 4); return v; }
-static inline void rt_w32s(uint8_t *M, uint32_t a, uint32_t v) { memcpy(M + a, &v, 4); }
-#define R8S(a)     ((uint32_t)M[(uint32_t)(a)])
-#define R16S(a)    ({ uint16_t v_; memcpy(&v_, M + (uint32_t)(a), 2); (uint32_t)v_; })
-#define R32S(a)    rt_r32s(M, (uint32_t)(a))
-#define W8S(a, v)  (M[(uint32_t)(a)] = (uint8_t)(v))
-#define W16S(a, v) ({ uint16_t v_ = (uint16_t)(v); memcpy(M + (uint32_t)(a), &v_, 2); })
-#define W32S(a, v) rt_w32s(M, (uint32_t)(a), (v))
+static inline uint32_t rt_r32s(const uint8_t *M, rt_addr a) { uint32_t v; memcpy(&v, M + a, 4); return v; }
+static inline void rt_w32s(uint8_t *M, rt_addr a, uint32_t v) { memcpy(M + a, &v, 4); }
+#define R8S(a)     ((uint32_t)M[(rt_addr)(a)])
+#define R16S(a)    ({ uint16_t v_; memcpy(&v_, M + (rt_addr)(a), 2); (uint32_t)v_; })
+#define R32S(a)    rt_r32s(M, (rt_addr)(a))
+#define W8S(a, v)  (M[(rt_addr)(a)] = (uint8_t)(v))
+#define W16S(a, v) ({ uint16_t v_ = (uint16_t)(v); memcpy(M + (rt_addr)(a), &v_, 2); })
+#define W32S(a, v) rt_w32s(M, (rt_addr)(a), (v))
+/* rep stosd: one barrier for the whole fill instead of an ordered store each. memset is called from the game's function
+ * itself, so that a fault in it counts as the game's (seh.c on_fault()). */
+#ifdef RT_TSO
+#define RT_FILL_FENCE() __atomic_thread_fence(__ATOMIC_RELEASE)
+#else
+#define RT_FILL_FENCE() ((void)0)
+#endif
+#define RT_FILL32(a, v, n) do { uint32_t *p_ = (uint32_t *)(M + (rt_addr)(a)), v_ = (v); size_t n_ = (n); RT_FILL_FENCE(); \
+    if (v_ == (v_ & 0xffu) * 0x01010101u) memset(p_, (int)(v_ & 0xffu), n_ * 4); else for (size_t k_ = 0; k_ < n_; k_++) p_[k_] = v_; } while (0)
 
 /* ---- registers in locals ---- */
 #define REGS uint8_t *const M = G_MEM; \
@@ -107,6 +127,26 @@ static inline void rt_w32s(uint8_t *M, uint32_t a, uint32_t v) { memcpy(M + a, &
     LFs f = c->f
 #define SPILL  (c->eax = eax, c->ecx = ecx, c->edx = edx, c->ebx = ebx, c->esp = esp, c->ebp = ebp, c->esi = esi, c->edi = edi, c->f = f)
 #define RELOAD (eax = c->eax, ecx = c->ecx, edx = c->edx, ebx = c->ebx, esp = c->esp, ebp = c->ebp, esi = c->esi, edi = c->edi, f = c->f)
+
+/* ---- registers in registers (RT_REGARGS: lift.py --regs, tools/regabi.py) ----
+ * A guest function takes its registers as arguments and returns eax, esp and edx in host registers (the Swift calling
+ * convention returns up to four values that way; the fourth is a float result, RVF). esp and a frame pointer are 64-bit
+ * so that the compiler can fold stack offsets. The context holds the registers only where the runtime needs them. */
+#ifdef RT_REGARGS
+#define RT_CC __attribute__((swiftcall))
+typedef struct { uint64_t a, s, d; } RV;
+typedef struct { uint64_t a, s, d; double f; } RVF;
+#define RT_REGS_ uint32_t ecx, uint32_t edx, uint32_t ebx, uint64_t esp, uint64_t ebp_, uint32_t esi, uint32_t edi
+#define RT_PARAMS     Ctx *restrict c, RT_REGS_    /* nothing else points into the context while the function runs */
+#define RT_PARAMS_RAW Ctx *c, RT_REGS_             /* functions that switch the rounding mode or land after longjmp */
+typedef RT_CC RV (*GuestFn)(Ctx *, RT_REGS_);
+#undef SPILL
+#undef RELOAD
+#define SPILL  (c->eax = eax, c->ecx = ecx, c->edx = edx, c->ebx = ebx, c->esp = (uint32_t)esp, c->ebp = (uint32_t)ebp, c->esi = esi, c->edi = edi, c->f = f)
+#define RELOAD (eax = c->eax, ecx = c->ecx, edx = c->edx, ebx = c->ebx, esp = c->esp, ebp = c->ebp, esi = c->esi, edi = c->edi, f = c->f)
+#else
+typedef void (*GuestFn)(Ctx *);
+#endif
 
 /* ---- lazy flags ---- */
 enum { LF_EXPLICIT, LF_ADD, LF_SUB, LF_ADC, LF_SBB, LF_LOGIC, LF_INC, LF_DEC, LF_SHL, LF_SHR, LF_SAR };
@@ -239,17 +279,18 @@ static inline double rt_pc(uint32_t fcw, double x)
  * rounding toward zero, and in the directed modes (down, up, toward zero) rounding to double and then to float gives
  * exactly the x87's single rounding, so PC() and the float stores are exact; to nearest the hardware's default is
  * kept. Library maths that assumes round-to-nearest (the x87 transcendentals) goes through rt_x87_* below. */
+#if !defined(__aarch64__)
 extern __thread uint32_t rt_host_rc;
+#endif
 static inline void rt_fpcr_sync(uint32_t fcw)
 {
 #if defined(__aarch64__)
-    uint32_t rc = (fcw >> 10) & 3;
-    if (__builtin_expect(rc != rt_host_rc, 0)) {
-        static const uint64_t arm[4] = {0, 2ull << 22, 1ull << 22, 3ull << 22};   /* x87 nearest/down/up/zero -> ARM RMode */
+    static const uint64_t arm[4] = {0, 2ull << 22, 1ull << 22, 3ull << 22};   /* x87 nearest/down/up/zero -> ARM RMode */
+    uint64_t now = __builtin_arm_rsr64("fpcr"), want = arm[(fcw >> 10) & 3];
+    if (__builtin_expect((now & (3ull << 22)) != want, 0)) {
         __asm__ volatile("" ::: "memory");
-        __builtin_arm_wsr64("fpcr", (__builtin_arm_rsr64("fpcr") & ~(3ull << 22)) | arm[rc]);
+        __builtin_arm_wsr64("fpcr", (now & ~(3ull << 22)) | want);
         __asm__ volatile("" ::: "memory");
-        rt_host_rc = rc;
     }
 #elif defined(__x86_64__)
     uint32_t rc = (fcw >> 10) & 3;
@@ -274,6 +315,17 @@ static inline void rt_fcom(Ctx *c, double a, double b)
     else if (a == b) s |= FSW_C3;
     c->fsw = s;
 }
+static inline uint32_t rt_fcc(double a, double b)            /* the condition codes, each from its own test */
+{ return (!(a >= b) ? FSW_C0 : 0u) | (a != a || b != b ? FSW_C2 : 0u) | (!(a < b || a > b) ? FSW_C3 : 0u); }
+#define FCOM(a, b) (fca = (a), fcb = (b), fsw = (fsw & ~(uint32_t)(FSW_C0 | FSW_C2 | FSW_C3)) | rt_fcc(fca, fcb))
+static inline uint32_t rt_fsw_top(uint32_t fsw, uint32_t top) { return (fsw & ~0x3800u & 0xffff) | ((top & 7) << 11); }
+static inline void rt_x87_push(Ctx *c, double v) { uint32_t t = (c->top - 1) & 7; c->st[t] = v; c->top = t; }
+static inline double rt_x87_pop(Ctx *c) { uint32_t t = c->top & 7; c->top = (t + 1) & 7; return c->st[t]; }
+/* the C library's square root and conversion to a 64-bit integer (lift.py FO3_NATIVE) */
+static inline double rt_sqrt(double v)
+{ if (__builtin_expect(v < 0, 0)) { uint64_t q = 0xfff8000000000000ull; memcpy(&v, &q, 8); return v; } return __builtin_sqrt(v); }
+static inline uint64_t rt_ftol2(double v)
+{ return __builtin_expect(v >= -9223372036854775808.0 && v < 9223372036854775808.0, 1) ? (uint64_t)(int64_t)v : 0x8000000000000000ull; }
 static inline uint32_t rt_fnstsw(const Ctx *c) { return (c->fsw & ~0x3800u & 0xffff) | ((c->top & 7) << 11); }
 static inline double rt_frnd(const Ctx *c, double v)     /* rounding per the control word's RC field */
 {
@@ -309,11 +361,28 @@ void rt_seh_push(RtSehPad *p);
 void rt_seh_pop(RtSehPad *p);
 
 /* ---- calls and faults ---- */
-typedef void (*GuestFn)(Ctx *);
 GuestFn  rt_lookup(uint32_t addr);               /* the function at a guest address, or 0 */
 int      rt_replace(uint32_t addr, GuestFn fn);  /* another function there, for indirect calls (rt.c) */
 void     rt_call(Ctx *c, uint32_t target);       /* indirect call: function table or import thunk; fatal if unknown */
 void     rt_import(Ctx *c, uint32_t index);      /* imported function `index` (return address on the guest stack) */
+#ifdef RT_REGARGS
+/* Calls through a pointer: a table by address / 16 over the game's code; everything else in it (imports, functions at odd
+ * addresses, other images, __except blocks) is rt_call_regs, which takes the address from c->tc. */
+#define RT_MAP_BASE 0x00400000u
+#define RT_MAP_SIZE 0xa0000u
+extern GuestFn rt_map[RT_MAP_SIZE + 1];
+RT_CC RV rt_call_regs(Ctx *c, RT_REGS_);
+static inline GuestFn rt_target(Ctx *c, uint32_t t)
+{
+    uint32_t k = t - RT_MAP_BASE; k = k >> 4 | k << 28; c->tc = t;
+    return rt_map[k < RT_MAP_SIZE ? k : RT_MAP_SIZE];
+}
+RT_CC RV rt_import_regs(Ctx *c, RT_REGS_);          /* the import's number in c->tc */
+static inline RV rt_ret(Ctx *c) { return (RV){c->eax, c->esp, c->edx}; }      /* the runtime did the whole call */
+void rt_enter(Ctx *c, GuestFn fn);                /* the runtime calls a guest function with the context's registers */
+#else
+static inline void rt_enter(Ctx *c, GuestFn fn) { fn(c); }
+#endif
 void     rt_unhandled(Ctx *c, uint32_t pc, const char *what) __attribute__((noreturn));
 void     rt_div_fault(Ctx *c, uint32_t pc) __attribute__((noreturn));
 uint64_t rt_rdtsc(void);

@@ -14,17 +14,20 @@ PY="$HERE/.venv/bin/python"
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 GAME="$(cd "$(dirname "$EXE")" && pwd)"
 python3 "$HERE/tools/compiler_compat.py" "${CC:-clang}" "$OUT/compiler-flags.txt"
-# arm64: x86's memory ordering for the game's threads (runtime/rt.h RT_TSO); x86-64 has it natively
-if [[ "$(uname -m)" == arm64 ]]; then printf '%s -DRT_TSO\n' "$(head -1 "$OUT/compiler-flags.txt")" > "$OUT/compiler-flags.txt.new" && mv "$OUT/compiler-flags.txt.new" "$OUT/compiler-flags.txt"; fi
+# arm64: x86's memory ordering for the game's threads (runtime/rt.h RT_TSO; x86-64 has it natively), and the game's registers
+# and x87 values passed in registers (RT_REGARGS, tools/regabi.py)
+REGS=(); if [[ "$(uname -m)" == arm64 ]]; then REGS=(--regs); printf '%s -DRT_TSO -DRT_REGARGS\n' "$(head -1 "$OUT/compiler-flags.txt")" > "$OUT/compiler-flags.txt.new" && mv "$OUT/compiler-flags.txt.new" "$OUT/compiler-flags.txt"; fi
 cp "$EXE" "$OUT/Fallout3.exe"; EXE="$OUT/Fallout3.exe"
 if [[ -n "${FO3_RELINK:-}" && -d "$OUT/obj" ]]; then            # runtime changes only: keep the lifted objects
+  if [[ ${#REGS[@]} -gt 0 ]] && ! grep -q '"regs": true' "$OUT/image.json" 2>/dev/null; then
+    echo "$OUT was built before registers were passed in registers: run this without FO3_RELINK"; exit 1; fi
   echo "== runtime and link (FO3_RELINK)"; exec "$HERE/tools/build_runtime.sh" "$OUT"
 fi
 echo "== analysis"
 "$PY" "$HERE/tools/analyze.py" "$EXE" "$OUT/analysis.json" > "$OUT/analysis.log"
 sed -n '/^functions /p; /^decode failures:/p; /^jump tables /p; /^SEH:/p' "$OUT/analysis.log"
 echo "== lifting"
-"$PY" "$HERE/tools/lift.py" "$EXE" "$OUT/analysis.json" "$OUT" --game fo3 | grep -Ev '^unsupported: \{\}$'
+"$PY" "$HERE/tools/lift.py" "$EXE" "$OUT/analysis.json" "$OUT" --game fo3 ${REGS[@]+"${REGS[@]}"} | grep -Ev '^unsupported: \{\}$'
 # the game's own DLLs, recompiled into the same image set: Bink video and the
 # Ogg Vorbis decoder. Both Vorbis DLLs want 0x10000000, so libvorbisfile is lifted from a copy relocated to 0x11000000
 # (tools/rebase_pe.py); loader.c applies the same relocations to the original at run time.
@@ -35,7 +38,7 @@ for spec in binkw32.dll libvorbis.dll libvorbisfile.dll@0x11000000; do
   [ -f "$src" ] || { echo "missing $src"; exit 1; }
   if [[ $spec == *@* ]]; then "$PY" "$HERE/tools/rebase_pe.py" "$src" "$OUT/$rel" "${spec#*@}"; src="$OUT/$rel"; fi
   "$PY" "$HERE/tools/analyze.py" "$src" "$OUT/$tag.json" | head -1
-  "$PY" "$HERE/tools/lift.py" "$src" "$OUT/$tag.json" "$OUT" --tag "$tag" --imp-base "$NIMP" | grep -E 'lifted|internal'
+  "$PY" "$HERE/tools/lift.py" "$src" "$OUT/$tag.json" "$OUT" --tag "$tag" --imp-base "$NIMP" ${REGS[@]+"${REGS[@]}"} | { grep -E 'lifted|internal|functions by' || true; }
   NIMP=$((NIMP + $("$PY" -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["imports"]))' "$OUT/${tag}_image.json")))
   IMGS+=("$tag=$rel")
 done

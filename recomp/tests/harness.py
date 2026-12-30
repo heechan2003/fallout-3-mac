@@ -12,7 +12,8 @@ class LFs(ctypes.Structure): _fields_ = [(n, ctypes.c_uint32) for n in ('op', 'a
 class Ctx(ctypes.Structure):
     _fields_ = [(r, ctypes.c_uint32) for r in REGS] + [('f', LFs), ('st', ctypes.c_double * 8), ('top', ctypes.c_uint32),
                 ('fcw', ctypes.c_uint32), ('fsw', ctypes.c_uint32), ('fs_base', ctypes.c_uint32), ('tc', ctypes.c_uint32),
-                ('mxcsr', ctypes.c_uint32), ('xmm', (ctypes.c_uint8 * 16) * 8), ('mm', ctypes.c_uint64 * 8)]
+                ('mxcsr', ctypes.c_uint32), ('xmm', (ctypes.c_uint8 * 16) * 8), ('mm', ctypes.c_uint64 * 8),
+                ('pads', ctypes.c_void_p), ('ti', ctypes.c_void_p)]
 
 SENTINEL = 0x00100000            # return address: a mapped page of int3
 STACK, STACK_SZ = 0x00200000, 0x00100000

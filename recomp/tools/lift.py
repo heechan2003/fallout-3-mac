@@ -41,12 +41,22 @@ OVERRIDES = {             # address: description (runtime/win32/hooks.c rt_overr
 FO3_HOOKS = {0x0068203a: 'the start menu: the Downloads entry is made, its flags are still to be cleared'}
 FO3_OVERRIDES = {0x0086c280: 'BSTimer::Update: the length of a frame from a precise clock'}
 
+# Fallout 3's C library maths, --regs only. FO3_NATIVE (square root and conversions to integer) runs natively wherever it is
+# called. FO3_X87: functions that hand flags and the x87 stack around among hand-written helpers; the x87 values each takes
+# and its change of depth.
+FO3_NATIVE = {0x00bff9a0: 'ST(0) = rt_sqrt(ST(0));', 0x00c00690: '{ uint64_t v = rt_ftol2(ST(0)); FPOP(); eax = (uint32_t)v; edx = (uint32_t)(v >> 32); }',
+              0x00c006c6: '{ uint64_t v = rt_ftol2(ST(0)); FPOP(); eax = (uint32_t)v; edx = (uint32_t)(v >> 32); }'}
+FO3_X87 = {0x00c041c0: (1, 0), 0x00c04090: (1, 0), 0x00c03980: (2, -1), 0x00c042f0: (1, 0), 0x00c046e0: (1, 0), 0x00c03350: (1, 0), 0x00c03200: (1, 0)}
+
 RET_FORMS = ('repz ret', 'rep ret', 'bnd ret')
 
 class Lifter:
     hooks = {}; overrides = {}; guest_flow = False
+    native = {}; x87_known = {}
+    ra = False                                      # registers passed in registers (tools/regabi.py): esp is 64 bits wide, calls and exits are @tokens@
     def __init__(self, exe, analysis):
         self.pe = PE(exe); self.TLO, self.THI, self.code = code_range(self.pe)
+        self.const = [(va, va + vs) for _, va, vs, _, _, flags in self.pe.sections if not flags & 0x80000000]; self.slots = ()
         self.md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32); self.md.detail = True
         a = json.load(open(analysis)); self.funcs = set(a['funcs'])
         self.imports = sorted(self.pe.imports.items())                # [(iat_va, 'DLL!name')]
@@ -115,6 +125,18 @@ class Lifter:
         if seg == 'fs' and not lea: e = '(c->fs_base + %s)' % e
         elif seg in ('gs',) or (seg == 'fs' and lea): raise Unsupported('segment ' + seg)
         return e
+    def near(self, i, op):
+        """ra: the 64-bit address (zero-extended register + signed displacement) of [reg + small displacement], or None. It
+        differs from the 32-bit sum only where that wraps, which no valid pointer does; the compiler can then share the
+        base between accesses and use the displacement in the instruction."""
+        m = op.mem
+        if not self.ra or not m.base or m.index or m.segment or not -0x8000 < m.disp < 0x8000: return None
+        n = i.reg_name(m.base)
+        if n not in R32: return None
+        return '((uint64_t)%s %s 0x%xu)' % (n, '-' if m.disp < 0 else '+', abs(m.disp)) if m.disp else '(uint64_t)%s' % n
+    def ea(self, i, op):
+        n = self.near(i, op)
+        return 'uint64_t ea = %s; ' % n if n else 'uint32_t ea = %s; ' % self.addr(i, op)
     def stack(self, i, op):
         """a memory operand in this thread's own stack frame ([esp + ...], or [ebp + ...] in a function that keeps ebp as
         its frame pointer): no other thread looks there, so it needs none of rt.h's RT_TSO ordering (R32S/W32S)"""
@@ -122,11 +144,42 @@ class Lifter:
         if not m.base or m.segment: return False
         n = i.reg_name(m.base)
         return n == 'esp' or n == 'ebp' and getattr(self, 'ebp_frame', False)
+    def unordered(self, i, op):
+        """a load that needs no RT_TSO ordering: this thread's stack, a method-table slot (method_slots()) or a fixed address
+        in a section the program can't write"""
+        if self.stack(i, op) or self.ra and i.address in self.slots: return True
+        m = op.mem; a = m.disp & 0xffffffff
+        return self.ra and not m.base and not m.index and not m.segment and any(lo <= a and a + op.size <= hi for lo, hi in self.const)
+    def method_slots(self, order, insns):
+        """addresses of the instructions that load a method for a call: mov T,[object]; mov F,[T+n]; call F, or call [T+n]. The
+        table is constant data, and the load depends on the one of T, so it can't come early."""
+        out = set(); table = set(); fn = {}; prev = None
+        labels = {i.operands[0].imm & 0xffffffff for i in insns.values() if i.mnemonic[0] in 'jl' and i.operands and i.operands[0].type == X.X86_OP_IMM}
+        for va in order: labels.update((self.jt_cache.get(va) or ((), ()))[1])
+        for va in order:
+            i = insns[va]; o = i.operands; mn = i.mnemonic
+            if va in labels or prev is not None and prev != va: table = set(); fn = {}
+            prev = va + i.size
+            if mn == 'call':
+                if o[0].type == X.X86_OP_REG and o[0].reg in fn: out.add(fn[o[0].reg])
+                elif o[0].type == X.X86_OP_MEM and o[0].mem.base in table and not o[0].mem.index: out.add(va)
+                table = set(); fn = {}; continue
+            if mn == 'mov' and o[0].type == X.X86_OP_REG and o[0].size == 4:
+                r = o[0].reg; m = o[1].mem if o[1].type == X.X86_OP_MEM and not o[1].mem.segment and o[1].mem.base and not o[1].mem.index else None
+                slot = m is not None and m.base in table; obj = m is not None and not m.disp and i.reg_name(m.base) != 'esp' and not (self.ebp_frame and i.reg_name(m.base) == 'ebp')
+                table.discard(r); fn.pop(r, None)
+                if slot: fn[r] = va
+                if obj: table.add(r)
+                continue
+            for r in i.regs_access()[1]:                            # anything else that writes a register, or part of one
+                n = i.reg_name(r); full = {'a': 'eax', 'b': 'ebx', 'c': 'ecx', 'd': 'edx'}.get(n[0]) if len(n) == 2 and n[1] in 'lhx' else {'si': 'esi', 'di': 'edi', 'bp': 'ebp'}.get(n, n)
+                for q in [q for q in table | set(fn) if i.reg_name(q) == full]: table.discard(q); fn.pop(q, None)
+        return out
     def rd(self, i, op, size=None):
         size = size or op.size
         if op.type == X.X86_OP_REG: return self.rreg(i.reg_name(op.reg))
         if op.type == X.X86_OP_IMM: return '0x%xu' % (op.imm & {1: 0xff, 2: 0xffff, 4: 0xffffffff}[size])
-        return self.rmem(size, self.addr(i, op), self.stack(i, op))
+        return self.rmem(size, self.near(i, op) or self.addr(i, op), self.unordered(i, op))
     def rmem(self, size, a, stack=False):
         if size not in (1, 2, 4): raise Unsupported('operand size %d' % size)
         return {1: 'R8', 2: 'R16', 4: 'R32'}[size] + ('S' if stack else '') + '(%s)' % a
@@ -135,13 +188,13 @@ class Lifter:
         return {1: 'W8', 2: 'W16', 4: 'W32'}[size] + ('S' if stack else '') + '(%s, %s);' % (a, v)
     def wr(self, i, op, v):
         if op.type == X.X86_OP_REG: return self.wreg(i.reg_name(op.reg), v)
-        return self.wmem(op.size, self.addr(i, op), v, self.stack(i, op))
+        return self.wmem(op.size, self.near(i, op) or self.addr(i, op), v, self.stack(i, op))
     def rmw(self, i, op):
         """(read expr, write fn, prelude) for a read-modify-write destination; memory address computed once"""
         if op.type == X.X86_OP_REG:
             n = i.reg_name(op.reg); return self.rreg(n), (lambda v: self.wreg(n, v)), ''
-        a = self.addr(i, op); sz = op.size; st = self.stack(i, op)
-        return self.rmem(sz, 'ea', st), (lambda v: self.wmem(sz, 'ea', v, st)), 'uint32_t ea = %s; ' % a
+        sz = op.size; st = self.stack(i, op)
+        return self.rmem(sz, 'ea', st), (lambda v: self.wmem(sz, 'ea', v, st)), self.ea(i, op)
 
     # ---------- function body ----------
     def collect(self, f, extra=()):
@@ -363,6 +416,7 @@ class Lifter:
             return 'c->tc = 0x%08xu; SPILL; return;' % t
         if t in self.funcs:
             callees.add(t); self.tail_edges[f].add(t)
+            if self.ra: return '@T%08x@;' % t
             if self.scc_of.get(f) is not None and self.scc_of.get(f) == self.scc_of.get(t):
                 return 'c->tc = 0x%08xu; SPILL; return;' % t                # trampoline in f_<member>
             return 'SPILL; f_%08x(c); return;' % t
@@ -394,6 +448,16 @@ class Lifter:
             return self.string(mn, rep)
         if rep: raise Unsupported('prefix %s %s' % (rep, mn))
         o = ops
+        if self.ra and mn in ('mov', 'lea') and o[0].type == X.X86_OP_REG and o[0].size == 4 and (o[1].type == X.X86_OP_REG and o[1].reg == o[0].reg or
+                mn == 'lea' and o[1].mem.base == o[0].reg and not o[1].mem.index and not o[1].mem.disp): return ';'      # padding
+        if self.ra and len(o) == 2 and o[0].type == X.X86_OP_REG and i.reg_name(o[0].reg) in ('esp', 'ebp'):
+            d = i.reg_name(o[0].reg)
+            if mn == 'mov' and o[1].type == X.X86_OP_REG and i.reg_name(o[1].reg) in ('esp', 'ebp'): return '%s = %s;' % (d, i.reg_name(o[1].reg))
+            if mn == 'lea' and d == 'esp' and self.near(i, o[1]): return 'esp = %s;' % self.near(i, o[1])
+            if mn in ('add', 'sub') and d == 'esp' and o[1].type == X.X86_OP_IMM:
+                k = o[1].imm & 0xffffffff; sg = k - (1 << 32) if k >> 31 else k; neg = (sg < 0) == (mn == 'add')
+                return '{ uint32_t a = (uint32_t)esp, b = 0x%xu, r = a %s b; esp = esp %s 0x%xu; LF(%s, 2, a, b, r); }' % (
+                    k, '+' if mn == 'add' else '-', '-' if neg else '+', abs(sg), 'LF_ADD' if mn == 'add' else 'LF_SUB')
         if mn == 'mov':
             return self.wr(i, o[0], self.rd(i, o[1], o[0].size))
         if mn == 'movzx': return self.wr(i, o[0], self.rd(i, o[1]))
@@ -507,6 +571,7 @@ class Lifter:
         if mn == 'call': return self.call(i, callees)
         if mn == 'ret':
             n = (o[0].imm & 0xffff) if o else 0
+            if self.ra: return 'esp += %du; @R@;' % (4 + n)
             return ('c->tc = R32S(esp); ' if self.guest_flow else '') + 'esp += %du; SPILL; return;' % (4 + n)
         if mn == 'jmp': return self.jmp(i, f, insns, callees)
         if mn in ('jecxz', 'jcxz'):
@@ -661,6 +726,8 @@ class Lifter:
                 fast = 'if (!f.df && (edi >= esi + ecx || edi + ecx <= esi)) { memmove(M + edi, M + esi, ecx); esi += ecx; edi += ecx; ecx = 0; } else '
             elif base == 'stos' and k == 1:
                 fast = 'if (!f.df) { memset(M + edi, (int)(eax & 0xffu), ecx); edi += ecx; ecx = 0; } else '
+            elif base == 'stos' and k == 4 and self.ra:
+                fast = 'if (!f.df && !(edi & 3u)) { RT_FILL32(edi, eax, ecx); edi += ecx * 4u; ecx = 0; } else '
             else: fast = ''
             return '{ uint32_t d = %s; %swhile (ecx) { %s ecx--; } }' % (step, fast, one)
         stop = 'if (!CC_E) break;' if rep in ('repe', 'rep') else 'if (CC_E) break;'
@@ -668,7 +735,7 @@ class Lifter:
 
     def call(self, i, callees):
         o = i.operands[0]; ret = i.address + i.size
-        push = 'esp -= 4; W32S(esp, 0x%08xu); SPILL; ' % ret
+        push = 'esp -= 4; W32S(esp, 0x%08xu); ' % ret + ('' if self.ra else 'SPILL; ')
         if self.guest_flow:
             # VM handlers can unwind a guest CALL without returning to its C
             # caller. Keep these calls entirely on the guest stack and publish
@@ -683,11 +750,15 @@ class Lifter:
             return '{ uint32_t t = %s; %sc->tc = t; return; }' % (self.rd(i, o), push)
         if o.type == X.X86_OP_IMM:
             t = o.imm & 0xffffffff
-            if not (self.TLO <= t < self.THI): return push + 'rt_unhandled(c, 0x%08xu, "call outside code");' % t
-            callees.add(t); return '%sf_%08x(c); RELOAD;' % (push, t)
+            if not (self.TLO <= t < self.THI): return push + ('SPILL; ' if self.ra else '') + 'rt_unhandled(c, 0x%08xu, "call outside code");' % t
+            callees.add(t)
+            if self.ra: return self.native.get(t) or '%s@C%08x@;' % (push, t)
+            return '%sf_%08x(c); RELOAD;' % (push, t)
         if o.type == X.X86_OP_MEM and not o.mem.base and not o.mem.index and (o.mem.disp & 0xffffffff) in self.imp_index:
             k = self.imp_index[o.mem.disp & 0xffffffff]
+            if self.ra: return '%s@I%d@; /* %s */' % (push, k, self.pe.imports[o.mem.disp & 0xffffffff])
             return '%srt_import(c, %d); RELOAD; /* %s */' % (push, k, self.pe.imports[o.mem.disp & 0xffffffff])
+        if self.ra: return '{ uint32_t t = %s; %s@N@; }' % (self.rd(i, o), push)
         return '{ uint32_t t = %s; %srt_call(c, t); RELOAD; }' % (self.rd(i, o), push)
 
     def jmp(self, i, f, insns, callees):
@@ -697,14 +768,16 @@ class Lifter:
             if self.guest_flow:
                 return 'c->tc = %s; SPILL; return;' % self.rd(i, o)
             k = self.imp_index[o.mem.disp & 0xffffffff]
+            if self.ra: return '@J%d@; /* %s */' % (k, self.pe.imports[o.mem.disp & 0xffffffff])
             return 'SPILL; rt_import(c, %d); return; /* %s */' % (k, self.pe.imports[o.mem.disp & 0xffffffff])
         jt = self.jt_cache.get(i.address)
         if jt:
             cases = ' '.join('case 0x%08xu: %s' % (t, self.goto(t, f, insns, callees)) for t in sorted(set(jt[1])))
-            fallback = 'c->tc = t; SPILL; return;' if self.guest_flow else 'SPILL; rt_call(c, t); return;'
+            fallback = 'c->tc = t; SPILL; return;' if self.guest_flow else '@D@;' if self.ra else 'SPILL; rt_call(c, t); return;'
             return '{ uint32_t t = %s; switch (t) { %s default: %s } }' % (self.rd(i, o), cases, fallback)
         if self.guest_flow:
             return '{ uint32_t t = %s; c->tc = t; SPILL; return; }' % self.rd(i, o)
+        if self.ra: return '{ uint32_t t = %s; @M@; }' % self.rd(i, o)
         return '{ uint32_t t = %s; SPILL; rt_call(c, t); return; }' % self.rd(i, o)
 
     # ---------- x87 ----------
@@ -717,12 +790,12 @@ class Lifter:
         if modrm >= 0xc0: return self.x87reg(op, modrm, sub, r)
         if i.prefix[2] or i.prefix[3]: raise Unsupported('x87 prefix')
         mops = [o for o in i.operands if o.type == X.X86_OP_MEM]
-        a = self.addr(i, mops[0])
+        a = self.ea(i, mops[0])
         arith = ['ST(0) = PC(ST(0) + v);', 'ST(0) = PC(ST(0) * v);', 'rt_fcom(c, ST(0), v);', 'rt_fcom(c, ST(0), v); FPOP();',
                  'ST(0) = PC(ST(0) - v);', 'ST(0) = PC(v - ST(0));', 'ST(0) = PC(ST(0) / v);', 'ST(0) = PC(v / ST(0));']
         if op in (0xd8, 0xdc, 0xda, 0xde):
             v = {0xd8: '(double)RF32(ea)', 0xdc: 'RF64(ea)', 0xda: '(double)(int32_t)R32(ea)', 0xde: '(double)(int16_t)R16(ea)'}[op]
-            return '{ uint32_t ea = %s; double v = %s; %s }' % (a, v, arith[sub])
+            return '{ %sdouble v = %s; %s }' % (a, v, arith[sub])
         tbl = {
             (0xd9, 0): 'FPUSH((double)RF32(ea));', (0xd9, 2): 'WF32(ea, rt_f32(c->fcw, ST(0)));', (0xd9, 3): 'WF32(ea, rt_f32(c->fcw, ST(0))); FPOP();',
             (0xd9, 4): 'rt_fldenv(c, ea);', (0xd9, 5): 'rt_fcw_set(c, R16(ea));', (0xd9, 6): 'rt_fnstenv(c, ea);', (0xd9, 7): 'W16(ea, c->fcw);',
@@ -734,7 +807,7 @@ class Lifter:
             (0xdf, 5): 'FPUSH((double)(int64_t)R64(ea));', (0xdf, 7): 'W64(ea, rt_fist64(c, ST(0))); FPOP();',
         }
         if (op, sub) not in tbl: raise Unsupported('x87 %02x/%d' % (op, sub))
-        return '{ uint32_t ea = %s; %s }' % (a, tbl[(op, sub)])
+        return '{ %s%s }' % (a, tbl[(op, sub)])
     def x87reg(self, op, modrm, sub, r):
         if op == 0xd8:
             return ['ST(0) = PC(ST(0) + ST(%d));', 'ST(0) = PC(ST(0) * ST(%d));', 'rt_fcom(c, ST(0), ST(%d));', 'rt_fcom(c, ST(0), ST(%d)); FPOP();',
@@ -799,6 +872,21 @@ def find_except_handler3(path):
     for m in re.finditer(rb'\x6a\xff\x68....\x68(....)\x64\xa1\x00\x00\x00\x00', d, re.S): c[struct.unpack('<I', m.group(1))[0]] += 1
     return c.most_common(1)[0][0] if c else 0
 
+def tables(L, a, pre, fns, floats=()):
+    with open(os.path.join(a.outdir, pre + 'funcs.h'), 'w') as h:
+        h.write('#include "rt.h"\n'); h.writelines(('RT_CC RVF f_%08x(RT_PARAMS_RAW); RT_CC RV w_%08x(RT_PARAMS_RAW);\n' % (x, x) if x in floats else 'RT_CC RV f_%08x(RT_PARAMS_RAW);\n' % x) if a.regs else 'void f_%08x(Ctx *c);\n' % x for x in fns)
+    json.dump({'base': L.pe.base, 'entry': L.pe.entry, 'imp_base': a.imp_base, 'functions': fns, 'floats': sorted(floats), 'regs': bool(a.regs),
+               'imports': [[va, n] for va, n in L.imports]}, open(os.path.join(a.outdir, pre + 'image.json'), 'w'))
+    if pre: return                                               # tools/link_tables.py writes the common ones
+    with open(os.path.join(a.outdir, 'fntab.c'), 'w') as t:
+        t.write('#include "funcs.h"\nconst struct rt_fn { uint32_t addr; GuestFn fn; } rt_fntab[] = {\n')
+        t.writelines('    {0x%08xu, %s_%08x},\n' % (x, 'w' if x in floats else 'f', x) for x in fns)
+        t.write('};\nconst unsigned rt_fntab_n = %d;\n' % len(fns))
+        t.write('const struct rt_imp { uint32_t iat; const char *name; } rt_imptab[] = {\n')
+        t.writelines('    {0x%08xu, "%s"},\n' % (va, n) for va, n in L.imports)
+        t.write('};\nconst unsigned rt_imptab_n = %d;\n' % len(L.imports))
+        t.write('const struct rt_image { const char *name; uint32_t base, imp_first, imp_count; } rt_images[] = {{"", 0x%xu, 0, %d}};\nconst unsigned rt_images_n = 1;\n' % (L.pe.base, len(L.imports)))
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('exe'); ap.add_argument('analysis'); ap.add_argument('outdir')
@@ -807,6 +895,8 @@ def main():
     ap.add_argument('--imp-base', type=int, default=0, help='index of this image\'s first import in the global import table')
     ap.add_argument('--tag', default='', help='multi-image builds: file name prefix; tables come from tools/link_tables.py')
     ap.add_argument('--game', default='ds2', choices=('ds2', 'fo3'), help='which executable: HOOKS/OVERRIDES are Dungeon Siege II addresses')
+    ap.add_argument('--regs', action='store_true', help='registers and x87 results passed in registers (tools/regabi.py; compile with -DRT_REGARGS)')
+    ap.add_argument('--jobs', type=int, default=4, help='worker processes of --regs')
     a = ap.parse_args()
     L = Lifter(a.exe, a.analysis); L.jt_cache = {}
     L.imp_index = {va: a.imp_base + k for k, (va, _) in enumerate(L.imports)}
@@ -819,6 +909,7 @@ def main():
         edition = a.game if a.game == 'fo3' else identify(a.exe, prepared=True)
         if edition == 'fo3':                             # Fallout 3: its own, none of the DS2 hooks apply
             L.hooks = dict(FO3_HOOKS); L.overrides = dict(FO3_OVERRIDES)
+            if a.regs: L.native = FO3_NATIVE; L.x87_known = FO3_X87
         elif edition == 'broken-world':
             L.guest_flow = True
             L.hooks = dict(zip(PROFILES[edition]['hooks'], HOOKS.values()))
@@ -831,6 +922,9 @@ def main():
     pre = a.tag + '_' if a.tag else ''
     for old in os.listdir(a.outdir):                             # stale files from a previous run
         if old.startswith(pre + 'lift_') and old.endswith('.c'): os.remove(os.path.join(a.outdir, old))
+    if a.regs:
+        import regabi
+        L.ra = True; L.Unsupported = Unsupported; fns, floats = regabi.run(L, a, pre, a.jobs); tables(L, a, pre, fns, floats); return
     todo = sorted(L.funcs) if not a.only else [int(x, 16) for x in a.only.split(',')]
     for t in todo: L.funcs.add(t)
     done = {}; queue = collections.deque(todo)
@@ -847,21 +941,7 @@ def main():
             for m in comp: L.scc_of[m] = k
         for m in L.scc_of: done[m] = L.lift_function(m)[0]
     print('tail-call cycles: %d (members run through trampolines)' % len(sccs))
-    fns = sorted(done)
-    with open(os.path.join(a.outdir, pre + 'funcs.h'), 'w') as h:
-        h.write('#include "rt.h"\n'); h.writelines('void f_%08x(Ctx *c);\n' % x for x in fns)
-    json.dump({'base': L.pe.base, 'entry': L.pe.entry, 'imp_base': a.imp_base, 'functions': fns,
-               'imports': [[va, n] for va, n in L.imports]}, open(os.path.join(a.outdir, pre + 'image.json'), 'w'))
-    if pre: fns_tab = None
-    else:
-     with open(os.path.join(a.outdir, 'fntab.c'), 'w') as t:
-        t.write('#include "funcs.h"\nconst struct rt_fn { uint32_t addr; GuestFn fn; } rt_fntab[] = {\n')
-        t.writelines('    {0x%08xu, f_%08x},\n' % (x, x) for x in fns)
-        t.write('};\nconst unsigned rt_fntab_n = %d;\n' % len(fns))
-        t.write('const struct rt_imp { uint32_t iat; const char *name; } rt_imptab[] = {\n')
-        t.writelines('    {0x%08xu, "%s"},\n' % (va, n) for va, n in L.imports)
-        t.write('};\nconst unsigned rt_imptab_n = %d;\n' % len(L.imports))
-        t.write('const struct rt_image { const char *name; uint32_t base, imp_first, imp_count; } rt_images[] = {{"", 0x%xu, 0, %d}};\nconst unsigned rt_images_n = 1;\n' % (L.pe.base, len(L.imports)))
+    fns = sorted(done); tables(L, a, pre, fns)
     for k in range(0, len(fns), a.per_file):
         with open(os.path.join(a.outdir, pre + 'lift_%03d.c' % (k // a.per_file)), 'w') as o:
             o.write('#include "' + pre + 'funcs.h"\n#pragma clang diagnostic ignored "-Wunused-label"\n#pragma clang diagnostic ignored "-Wunused-variable"\n\n')

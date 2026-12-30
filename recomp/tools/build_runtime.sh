@@ -21,7 +21,7 @@ if [[ -f "$EXE" ]]; then
   EDITION=$(PYTHONPATH="$HERE/tools" python3 -c 'import sys; from editions import identify; print(identify(sys.argv[1], prepared=True))' "$EXE" 2>/dev/null || echo gog)
   [[ "$EDITION" == broken-world ]] && EDITION_FLAGS=(-DDS2_BROKEN_WORLD)
   [[ "$EDITION" == fo3 ]] && EDITION_FLAGS=(-DFO3_EDITION)
-  [[ "$EDITION" == fo3 && "$(uname -m)" == arm64 ]] && EDITION_FLAGS+=(-DRT_TSO)       # as the lifted code (build_fo3.sh)
+  [[ "$EDITION" == fo3 && "$(uname -m)" == arm64 ]] && EDITION_FLAGS+=(-DRT_TSO -DRT_REGARGS)       # as the lifted code (build_fo3.sh)
 fi
 printf '%s\n' "${EDITION_FLAGS[@]:-}" > "$OUT/edition-flags.txt"
 # MojoShader (Direct3D 9 shader bytecode -> Metal for Fallout 3's own shaders, d3d9_shader.c): the Metal profile only

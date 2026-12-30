@@ -23,34 +23,42 @@
 #define AUDIO_SHUTDOWN 0x00bd7d20u                         /* slot 2; no arguments */
 #define LOAD_RUN       0x00bd6fd0u                         /* AudioLoadTask's vtable (0xea8564), slot 1; no arguments */
 #define LOAD_CANCEL    0x00bd1150u                         /* slot 3; two arguments, removed by the function */
+#ifdef RT_REGARGS                                          /* a function here, as one the dispatch table can hold */
+#define FIX(fn) static RT_CC RV fn##_regs(Ctx *c, RT_REGS_) \
+    { c->ecx = ecx; c->edx = edx; c->ebx = ebx; c->esp = (uint32_t)esp; c->ebp = (uint32_t)ebp_; c->esi = esi; c->edi = edi; fn(c); return rt_ret(c); }
+#define FN(fn) fn##_regs
+#else
+#define FIX(fn)
+#define FN(fn) fn
+#endif
 static GuestFn init0, shutdown0, run0, cancel0;
 static int closed, running;                                /* both sequentially consistent: a load sees closed, or the shutdown sees the load */
 static int load_delay;
 
-static void audio_init(Ctx *c) { __atomic_store_n(&closed, 0, __ATOMIC_SEQ_CST); init0(c); }
+static void audio_init(Ctx *c) { __atomic_store_n(&closed, 0, __ATOMIC_SEQ_CST); rt_enter(c, init0); }
 static void audio_shutdown(Ctx *c)
 {
     __atomic_store_n(&closed, 1, __ATOMIC_SEQ_CST);
     int ms = 0; while (__atomic_load_n(&running, __ATOMIC_SEQ_CST) > 0 && ms < 3000) { usleep(1000); ms++; }
     if (ms) fprintf(stderr, "w32: audio shutdown waited %d ms for sounds being loaded\n", ms);
-    shutdown0(c);
+    rt_enter(c, shutdown0);
 }
 static void load_run(Ctx *c)
 {
     if (load_delay) usleep((useconds_t)load_delay * 1000);
     __atomic_add_fetch(&running, 1, __ATOMIC_SEQ_CST);
-    if (!__atomic_load_n(&closed, __ATOMIC_SEQ_CST)) run0(c);
+    if (!__atomic_load_n(&closed, __ATOMIC_SEQ_CST)) rt_enter(c, run0);
     else { static int n; if (!__atomic_fetch_add(&n, 1, __ATOMIC_RELAXED)) fprintf(stderr, "w32: sound load skipped, the game is quitting\n"); c->esp += 4; }
     __atomic_sub_fetch(&running, 1, __ATOMIC_SEQ_CST);
 }
-static void load_cancel(Ctx *c) { if (__atomic_load_n(&closed, __ATOMIC_SEQ_CST)) c->esp += 12; else cancel0(c); }
+static void load_cancel(Ctx *c) { if (__atomic_load_n(&closed, __ATOMIC_SEQ_CST)) c->esp += 12; else rt_enter(c, cancel0); }
 #define IS_DEAD        0x0070c940u                         /* every actor's vtable +0x22c; one argument, removed by the function */
 #define DRAW_IS_DEAD   0x0069ff48u                         /* the return address of the VATS target drawing's call */
 static GuestFn dead0;
 static int has_model(Ctx *c, uint32_t actor)               /* actor->Get3D() (vtable +0x1d0) != 0; the caller's registers are kept */
 {
     GuestFn get = rt_lookup(rt_r32(G_MEM, rt_r32(G_MEM, actor) + 0x1d0)); if (!get) return 1;
-    Ctx saved = *c; c->ecx = actor; c->esp -= 4; rt_w32(G_MEM, c->esp, DRAW_IS_DEAD); get(c);
+    Ctx saved = *c; c->ecx = actor; c->esp -= 4; rt_w32(G_MEM, c->esp, DRAW_IS_DEAD); rt_enter(c, get);
     int r = c->eax != 0; *c = saved; return r;
 }
 static void is_dead(Ctx *c)
@@ -59,7 +67,7 @@ static void is_dead(Ctx *c)
         static int n; if (!n++) fprintf(stderr, "w32: VATS target without a model, not drawn\n");
         c->eax = 1; c->esp += 8; return;
     }
-    dead0(c);
+    rt_enter(c, dead0);
 }
 /* The start menu's entries are { vtable, text, callback, flags }; the flags say which menu lists the entry (1 pause, 2 main,
  * 4 the second list). Downloads belonged to Games for Windows Live, which is gone: no flags, so no menu lists it. */
@@ -112,15 +120,16 @@ int fo3_timer_update(Ctx *c)
     if (t == GAME_TIMER) frame_steps(s);
     c->esp += 8; return 1;                                 /* its one argument is removed by the function */
 }
-static void load_run_original(Ctx *c) { usleep((useconds_t)load_delay * 1000); run0(c); }
+static void load_run_original(Ctx *c) { usleep((useconds_t)load_delay * 1000); rt_enter(c, run0); }
 
+FIX(is_dead) FIX(audio_init) FIX(audio_shutdown) FIX(load_run) FIX(load_cancel) FIX(load_run_original)
 void fo3_fixes(void)                                       /* before the game's first instruction */
 {
-    if (!(dead0 = rt_lookup(IS_DEAD)) || !rt_replace(IS_DEAD, is_dead)) fprintf(stderr, "w32: the VATS target fix is not active\n");
+    if (!(dead0 = rt_lookup(IS_DEAD)) || !rt_replace(IS_DEAD, FN(is_dead))) fprintf(stderr, "w32: the VATS target fix is not active\n");
     const char *off = getenv("W32_AUDIOQUIT"), *dl = getenv("W32_AUDIOLOAD_DELAY"); load_delay = dl ? atoi(dl) : 0;
-    if (off && !strcmp(off, "0")) { if (load_delay && (run0 = rt_lookup(LOAD_RUN))) rt_replace(LOAD_RUN, load_run_original); return; }
+    if (off && !strcmp(off, "0")) { if (load_delay && (run0 = rt_lookup(LOAD_RUN))) rt_replace(LOAD_RUN, FN(load_run_original)); return; }
     if (!(init0 = rt_lookup(AUDIO_INIT)) || !(shutdown0 = rt_lookup(AUDIO_SHUTDOWN)) || !(run0 = rt_lookup(LOAD_RUN)) || !(cancel0 = rt_lookup(LOAD_CANCEL)) ||
-        !rt_replace(AUDIO_INIT, audio_init) || !rt_replace(AUDIO_SHUTDOWN, audio_shutdown) || !rt_replace(LOAD_RUN, load_run) || !rt_replace(LOAD_CANCEL, load_cancel))
+        !rt_replace(AUDIO_INIT, FN(audio_init)) || !rt_replace(AUDIO_SHUTDOWN, FN(audio_shutdown)) || !rt_replace(LOAD_RUN, FN(load_run)) || !rt_replace(LOAD_CANCEL, FN(load_cancel)))
         fprintf(stderr, "w32: the audio shutdown fix is not active\n");
 }
 #endif

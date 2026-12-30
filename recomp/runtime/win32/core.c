@@ -373,6 +373,13 @@ IMPL(kernel32, Sleep)
 }
 
 /* ---- synchronisation objects ---- */
+/* Under s->m. One place wakes one waiting thread: waking all of them only sends the others back to sleep. Those that wait
+ * for several objects at once poll (WaitForMultipleObjects), so every thread asleep here waits for the same thing. */
+static void sync_wake(Sync *s, int places)
+{
+    if (places >= s->waiters) { if (s->waiters) pthread_cond_broadcast(&s->cv); return; }
+    while (places-- > 0) pthread_cond_signal(&s->cv);
+}
 static Sync *sync_new(int manual, int signaled)
 {
     Sync *s = calloc(1, sizeof *s); pthread_mutex_init(&s->m, 0); pthread_cond_init(&s->cv, 0);
@@ -392,7 +399,7 @@ uint32_t w32_event_new(int manual, int signaled) { return h_new(H_EVENT, sync_ne
 void w32_event_signal(uint32_t h, int on)
 {
     HObj *o = h_get(h, H_EVENT); if (!o) return;
-    Sync *s = o->p; pthread_mutex_lock(&s->m); s->signaled = on; if (on) pthread_cond_broadcast(&s->cv); pthread_mutex_unlock(&s->m);
+    Sync *s = o->p; pthread_mutex_lock(&s->m); s->signaled = on; if (on) sync_wake(s, s->manual ? s->waiters : 1); pthread_mutex_unlock(&s->m);
 }
 IMPL(kernel32, CreateMutexA)
 {
@@ -417,7 +424,7 @@ IMPL(kernel32, ReleaseSemaphore)                       /* (handle, release count
     HObj *o = h_get(ARG(0), H_SEMAPHORE); if (!o) { w32_set_last_error(c, 6); RET(0, 3); }
     Sync *s = o->p; pthread_mutex_lock(&s->m);
     int prev = s->count, ok = (uint32_t)prev + ARG(1) <= s->owner;
-    if (ok) { s->count += (int)ARG(1); pthread_cond_broadcast(&s->cv); }
+    if (ok) { s->count += (int)ARG(1); sync_wake(s, (int)ARG(1)); }
     pthread_mutex_unlock(&s->m);
     if (ARG(2)) rt_w32(G_MEM, ARG(2), (uint32_t)prev);
     if (!ok) w32_set_last_error(c, 298);                   /* ERROR_TOO_MANY_POSTS */
@@ -432,7 +439,7 @@ IMPL(kernel32, OpenMutexA)
 IMPL(kernel32, SetEvent)
 {
     HObj *o = h_get(ARG(0), H_EVENT); if (!o) RET(0, 1);
-    Sync *s = o->p; pthread_mutex_lock(&s->m); s->signaled = 1; pthread_cond_broadcast(&s->cv); pthread_mutex_unlock(&s->m);
+    Sync *s = o->p; pthread_mutex_lock(&s->m); s->signaled = 1; sync_wake(s, s->manual ? s->waiters : 1); pthread_mutex_unlock(&s->m);
     RET(1, 1);
 }
 IMPL(kernel32, ResetEvent)
@@ -446,7 +453,7 @@ IMPL(kernel32, ReleaseMutex)
     HObj *o = h_get(ARG(0), H_MUTEX); if (!o) RET(0, 1);
     Sync *s = o->p; pthread_mutex_lock(&s->m);
     int ok = s->owner == w32_tid(c) && s->count > 0;
-    if (ok && --s->count == 0) { s->owner = 0; pthread_cond_broadcast(&s->cv); }
+    if (ok && --s->count == 0) { s->owner = 0; sync_wake(s, 1); }
     pthread_mutex_unlock(&s->m);
     RET(ok, 1);
 }

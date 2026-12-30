@@ -72,10 +72,10 @@ const char *w32_thunk_name(uint32_t index) { return index < nthunks ? thunk_name
 
 /* W32_TRACE=<path>: text log of every import call (thread, arguments, result) in real runs */
 static FILE *text_trace; static int text_trace_init; static pthread_mutex_t tt_lock = PTHREAD_MUTEX_INITIALIZER;
-void w32_crash_record_call(uint32_t index);
+void w32_crash_record_call(Ctx *c, uint32_t index);
 void rt_import(Ctx *c, uint32_t index)
 {
-    w32_crash_record_call(index);
+    w32_crash_record_call(c, index);
     if (!text_trace_init) { text_trace_init = 1; const char *p = getenv("W32_TRACE"); if (p && (text_trace = fopen(p, "w"))) setvbuf(text_trace, 0, _IOLBF, 0); }   /* lines survive an abrupt exit */
     static const char *tfilter; static int tf_init;                       /* W32_TRACE_ONLY=wsock32,kernel32!CreateFile: only those */
     if (!tf_init) { tf_init = 1; tfilter = getenv("W32_TRACE_ONLY"); }
@@ -200,9 +200,8 @@ int w32_load(const char *exe_path)
 {
     uint8_t *d; size_t n;
     if (!G_MEM) {
-        void *p = mmap(0, 1ull << 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
-        if (p == MAP_FAILED) return -1;
-        G_MEM = p; mprotect(G_MEM, 0x10000, PROT_NONE);
+        if (!(G_MEM = rt_reserve_memory())) return -1;
+        mprotect(G_MEM, 0x10000, PROT_NONE);
         extern int w32_protect_memory;
         if (w32_protect_memory) mprotect(G_MEM, 1ull << 32, PROT_NONE);   /* free guest memory faults, as on Windows */
     }

@@ -14,6 +14,7 @@ sound and DirectPlay.
 |---|---|
 | Analysis: finds the functions and jump tables | `tools/analyze.py` |
 | Lifter: x86 to C, one C function per original function; SSE and MMX | `tools/lift.py`, `tools/sse.py` |
+| Registers and x87 values passed in registers (Apple Silicon): the whole-program analysis and the C it writes | `tools/regabi.py` |
 | Tables that join the game and its DLLs | `tools/link_tables.py`, `tools/rebase_pe.py` |
 | Runtime core | `runtime/rt.c`, `runtime/rt.h`, `runtime/rt_sse.h` |
 | The Windows functions the game uses | `runtime/win32/` |
@@ -31,9 +32,13 @@ the game with their address logged if they are ever reached.
 - **Functions:** one C function per original function. Registers are C locals, written back to a per-thread context
   around calls. The guest stack is real (`call` pushes the original return address; arguments are read where the
   original reads them), so calling conventions, `this` pointers and stack-walking code behave as before.
+- **Calls on Apple Silicon** (`lift.py --regs`, `RT_REGARGS`): a call hands over only the registers the callee needs, as C
+  arguments, and gets eax, esp, edx and a float result back in registers; the context is used only where the runtime needs
+  it. A call through a pointer looks its target up in a table by address (`rt_target`). The register values in a crash
+  report are therefore those of the thread's last call into the runtime.
 - **Flags:** lazy — flag-setting instructions record their operands; consumers (`jcc`, `setcc`, `adc`, `sahf` …)
   compute only the flags they need.
-- **x87:** eight doubles + TOP + control/status words, double arithmetic, float rounding at 32-bit stores, `fist(p)` honouring the rounding
+- **x87:** (with `--regs`, C locals wherever the stack depth is known; else:) eight doubles + TOP + control/status words, double arithmetic, float rounding at 32-bit stores, `fist(p)` honouring the rounding
   mode. x87 register forms are decoded from the opcode bytes (Intel semantics), not from disassembler text.
 - **Indirect calls/jumps:** an address → function table; jump tables become `switch` statements; imports are dispatched
   through `rt_import` (IAT slots hold thunk addresses, so a call through a register still lands there).

@@ -180,7 +180,13 @@ int rt_replace(uint32_t addr, GuestFn fn)
 #ifndef DS2_BROKEN_WORLD
     if (native_functions)
         for (size_t k = native_hash(addr) & native_mask; native_functions[k].fn; k = (k + 1) & native_mask)
-            if (native_functions[k].addr == addr) { native_functions[k].fn = fn; return 1; }
+            if (native_functions[k].addr == addr) {
+                native_functions[k].fn = fn;
+#ifdef RT_REGARGS
+                uint32_t m = addr - RT_MAP_BASE; m = m >> 4 | m << 28; if (m < RT_MAP_SIZE) rt_map[m] = fn;
+#endif
+                return 1;
+            }
 #endif
     (void)addr; (void)fn; return 0;
 }
@@ -211,11 +217,18 @@ GuestFn rt_bw_lookup(uint32_t addr)
     return 0;
 }
 #endif
-static __thread RtSehPad *seh_pads;
-void rt_seh_push(RtSehPad *p) { p->next = seh_pads; seh_pads = p; }
+void rt_seh_push(RtSehPad *p)
+{
+    p->next = p->c->pads; p->c->pads = p;
+#ifdef RT_REGARGS
+    for (const uint32_t *h = p->handlers; *h; h++) {                /* a call there is a landing */
+        uint32_t k = *h - RT_MAP_BASE; k = k >> 4 | k << 28; if (k < RT_MAP_SIZE) rt_map[k] = rt_call_regs;
+    }
+#endif
+}
 void rt_seh_pop(RtSehPad *p)
 {
-    for (RtSehPad **q = &seh_pads; *q; q = &(*q)->next) if (*q == p) { *q = p->next; return; }
+    for (RtSehPad **q = &p->c->pads; *q; q = &(*q)->next) if (*q == p) { *q = p->next; return; }
 }
 __attribute__((weak)) void w32_seh_abandon(void) {}
 void rt_call(Ctx *c, uint32_t t)
@@ -227,11 +240,11 @@ void rt_call(Ctx *c, uint32_t t)
     uint32_t ret = rt_r32(G_MEM, c->esp);
 again:
 #endif
-    for (RtSehPad *p = seh_pads; p; p = p->next)              /* control transfer to an __except block? */
+    for (RtSehPad *p = c->pads; p; p = p->next)              /* control transfer to an __except block? */
         for (const uint32_t *h = p->handlers; *h; h++) if (*h == t) {
             Ctx *dst = p->c;
             if (dst != c) { uint32_t fs = dst->fs_base; *dst = *c; dst->fs_base = fs; }   /* registers as the dispatcher left them */
-            p->target = t; seh_pads = p;                      /* frames above the target are gone */
+            p->target = t; dst->pads = p;                     /* frames above the target are gone */
             w32_seh_abandon();
             _longjmp(p->jb, 1);
         }
@@ -261,13 +274,35 @@ again:
     uint32_t foreign_return = flow ? 0 : rt_r32(G_MEM, c->esp);
     c->tc = 0;
 #endif
-    fn(c);
+    rt_enter(c, fn);
 #ifdef DS2_BROKEN_WORLD
     if (!flow && foreign_return && foreign_return != ret) { t = foreign_return; goto again; }
     if (flow && c->tc && c->tc != ret) { t = c->tc; goto again; }
     c->tc = 0;
 #endif
 }
+#ifdef RT_REGARGS
+GuestFn rt_map[RT_MAP_SIZE + 1];
+void rt_enter(Ctx *c, GuestFn fn)
+{
+    RV r = fn(c, c->ecx, c->edx, c->ebx, c->esp, c->ebp, c->esi, c->edi);
+    c->eax = (uint32_t)r.a; c->esp = (uint32_t)r.s; c->edx = (uint32_t)r.d;
+}
+#define RT_STORE c->ecx = ecx, c->edx = edx, c->ebx = ebx, c->esp = (uint32_t)esp, c->ebp = (uint32_t)ebp_, c->esi = esi, c->edi = edi
+RT_CC RV rt_call_regs(Ctx *c, RT_REGS_) { RT_STORE; rt_call(c, c->tc); return rt_ret(c); }
+RT_CC RV rt_import_regs(Ctx *c, RT_REGS_) { RT_STORE; rt_import(c, c->tc); return rt_ret(c); }
+__attribute__((constructor)) static void map_prepare(void)
+{
+    for (uint32_t k = 0; k <= RT_MAP_SIZE; k++) rt_map[k] = rt_call_regs;
+#ifdef RT_SPLIT
+    if (!&rt_fntab_n) return;
+#endif
+    for (unsigned i = 0; i < rt_fntab_n; i++) {
+        uint32_t k = rt_fntab[i].addr - RT_MAP_BASE; k = k >> 4 | k << 28;
+        if (k < RT_MAP_SIZE) rt_map[k] = rt_fntab[i].fn;
+    }
+}
+#endif
 /* Weak default: the platform layer (Win32 on macOS) provides the real one. */
 __attribute__((weak)) void rt_import(Ctx *c, uint32_t index)
 {
@@ -281,7 +316,7 @@ uint64_t rt_rdtsc(void)
 }
 
 /* ---- x87 helpers ---- */
-#ifndef RT_SPLIT                                /* a split build defines it beside the game code (setup/game_tls.c): lld can't bind a thread-local across the split */
+#if !defined(RT_SPLIT) && !defined(__aarch64__)    /* a split build defines it beside the game code (setup/game_tls.c): lld can't bind a thread-local across the split */
 __thread uint32_t rt_host_rc = UINT32_MAX;                  /* the x87 rounding control this thread's FPCR is set to (rt_fpcr_sync) */
 #endif
 /* the x87 transcendentals through the system maths library, which assumes round-to-nearest: this thread's rounding
@@ -387,13 +422,19 @@ void rt_frstor(Ctx *c, uint32_t a)
     for (int k = 0; k < 8; k++) ST(k) = rt_f80_load(G_MEM, a + 28 + 10 * k);
 }
 
+uint8_t *rt_reserve_memory(void)
+{
+    uint8_t *p = mmap(0, (1ull << 32) + 2 * RT_GUARD, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+    if (p == MAP_FAILED || mprotect(p + RT_GUARD, 1ull << 32, PROT_READ | PROT_WRITE)) return 0;
+    return p + RT_GUARD;
+}
+
 /* ---- test harness entry points ---- */
 uint8_t *rt_test_mem(void)
 {
     if (!G_MEM) {
-        void *p = mmap(0, 1ull << 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
-        if (p == MAP_FAILED) return 0;
-        G_MEM = p; mprotect(G_MEM, 0x10000, PROT_NONE);       /* guest NULL page faults */
+        if (!(G_MEM = rt_reserve_memory())) return 0;
+        mprotect(G_MEM, 0x10000, PROT_NONE);       /* guest NULL page faults */
     }
     return G_MEM;
 }
@@ -407,7 +448,7 @@ int rt_test_run(Ctx *c, uint32_t fn_addr, uint32_t *pc, const char **what)
 #ifdef DS2_BROKEN_WORLD
     rt_call(c, fn_addr);
 #else
-    fn(c);
+    rt_enter(c, fn);
 #endif
     fault_jmp = 0; rt_fpcr_sync(0x27f); return 0;   /* the caller's (Python's) rounding back */
 }

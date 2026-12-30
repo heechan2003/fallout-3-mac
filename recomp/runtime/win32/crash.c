@@ -11,6 +11,11 @@
  * Each report names the reason, the x86 location, every thread's stack (recompiled functions are f_<x86 address>),
  * locks and waits, recent Windows calls, the Mac, the settings and the end of the log. */
 #include "w32.h"
+#ifdef RT_REGARGS
+#define REGS_AS_OF "; as of its last call into the runtime"     /* game code keeps them in host registers in between */
+#else
+#define REGS_AS_OF ""
+#endif
 #include "edition.h"
 #include <execinfo.h>
 #include <signal.h>
@@ -82,7 +87,7 @@ void w32_crash_wait_begin(int kind, uint32_t obj, uint32_t ms)
     t->wobj = obj; t->wms = ms; t->wsince = now_ns(); t->wkind = kind;
 }
 void w32_crash_wait_end(void) { if (w32_ti) w32_ti->wkind = W_NONE; }
-void w32_crash_record_call(uint32_t index) { ThreadInfo *t = w32_ti; if (t) t->ring[t->rpos++ & 31] = (uint16_t)index; }
+void w32_crash_record_call(Ctx *c, uint32_t index) { ThreadInfo *t = c->ti; if (!t) c->ti = t = w32_ti; if (t) t->ring[t->rpos++ & 31] = (uint16_t)index; }
 void w32_crash_heartbeat(int which)
 {
     if (which == 1 && !is_game_main) return;                  /* responsiveness = the game's main (window) thread */
@@ -237,7 +242,7 @@ const char *w32_crash_report(const char *kind, const char *reason, Ctx *c, uint3
     dprintf(fd, "%s\n\n", any ? "" : " (defaults)");
 
     if (c) {
-        dprintf(fd, "GAME REGISTERS (x86, thread that failed)\n  eax %08x ebx %08x ecx %08x edx %08x esi %08x edi %08x ebp %08x esp %08x\n",
+        dprintf(fd, "GAME REGISTERS (x86, thread that failed" REGS_AS_OF ")\n  eax %08x ebx %08x ecx %08x edx %08x esi %08x edi %08x ebp %08x esp %08x\n",
                 c->eax, c->ebx, c->ecx, c->edx, c->esi, c->edi, c->ebp, c->esp);
         dprintf(fd, "  stack (code addresses annotated):\n");
         for (int i = 0; i < 24; i++) {
