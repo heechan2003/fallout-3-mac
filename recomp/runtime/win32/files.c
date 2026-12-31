@@ -3,6 +3,8 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <errno.h>
+#include <unistd.h>
+#include <fcntl.h>
 #ifdef __linux__
 #define st_birthtimespec st_ctim
 #define st_atimespec st_atim
@@ -36,12 +38,40 @@ static void mkdirs(const char *p)          /* create every missing parent of p *
     char t[2048]; snprintf(t, sizeof t, "%s", p);
     for (char *s = t + 1; *s; s++) if (*s == '/') { *s = 0; mkdir(t, 0755); *s = '/'; }
 }
+/* a copy-up into the overlay: written beside the destination and renamed over it only when every byte is there, so a
+ * copy that stops part way (a full disk, an I/O error) never leaves a cut-off file hiding the original */
 static int copy_file(const char *from, const char *to)
 {
     FILE *a = fopen(from, "rb"); if (!a) return -1;
-    mkdirs(to); FILE *b = fopen(to, "wb"); if (!b) { fclose(a); return -1; }
-    char buf[65536]; size_t n; while ((n = fread(buf, 1, sizeof buf, a))) fwrite(buf, 1, n, b);
-    fclose(a); fclose(b); return 0;
+    mkdirs(to);
+    char tmp[2100]; snprintf(tmp, sizeof tmp, "%s.copy-XXXXXX", to);
+    int fd = mkstemp(tmp); if (fd < 0) { fclose(a); return -1; }
+    fchmod(fd, 0644);
+    FILE *b = fdopen(fd, "wb"); if (!b) { close(fd); unlink(tmp); fclose(a); return -1; }
+    char buf[65536]; size_t n; int ok = 1;
+    while (ok && (n = fread(buf, 1, sizeof buf, a))) ok = fwrite(buf, 1, n, b) == n;
+    if (ferror(a)) ok = 0;
+    fclose(a);
+    if (fclose(b)) ok = 0;
+    if (!ok || rename(tmp, to)) { unlink(tmp); fprintf(stderr, "w32: copying %s into the overlay failed\n", from); return -1; }
+    return 0;
+}
+/* A game file the game deleted: its overlay copy is gone, and the copy below (expansion layer, game folder) would show
+ * through again, so an empty marker ".wh.<name>" beside it in the overlay hides it. Making the file again (an overlay
+ * copy) shows it; the marker is a host dotfile, which listings leave out. */
+static int whited_out(const char *ov)
+{
+    const char *sl = strrchr(ov, '/'); if (!sl) return 0;
+    char dir[2048], name[600], real[600]; snprintf(dir, sizeof dir, "%.*s", (int)(sl - ov), ov); snprintf(name, sizeof name, ".wh.%s", sl + 1);
+    return ci_lookup(dir, name, real, sizeof real);
+}
+static int mark_deleted(const char *ov)
+{
+    const char *sl = strrchr(ov, '/'); if (!sl) return -1;
+    char w[2100]; snprintf(w, sizeof w, "%.*s/.wh.%s", (int)(sl - ov), ov, sl + 1);
+    if (whited_out(ov)) return 0;
+    mkdirs(w); int fd = open(w, O_WRONLY | O_CREAT, 0644); if (fd < 0) return -1;
+    close(fd); return 0;
 }
 /* resolve path components below `root` case-insensitively; missing components are kept as given */
 static void resolve(const char *root, char **parts, int from, int np, char *out, size_t cap)
@@ -54,7 +84,8 @@ static void resolve(const char *root, char **parts, int from, int np, char *out,
     }
     snprintf(out, cap, "%s", cur);
 }
-/* Windows path -> host path. mode 0: read (overlay if present, else base); 1: create/write (overlay, copied up). */
+/* Windows path -> host path. mode 0: read (overlay if present, else base); 1: create/write (overlay, copied up);
+ * 2: where it is or would be in the overlay (nothing looked up or made) */
 static int host_path(const char *win, char *out, size_t cap, int mode, const char *overlay, const char *layer)
 {
     char full[2048], norm[2048];
@@ -81,13 +112,14 @@ static int host_path(const char *win, char *out, size_t cap, int mode, const cha
         parts[3] = (char *)"Dungeon Siege LOA";
     if (!(np >= 2 && !strncasecmp(norm, GAME_PREFIX, gl) && (norm[gl] == 0 || norm[gl] == '\\'))) {
         resolve(w32_drive_c, parts, 0, np, out, cap);
-        if (mode) mkdirs(out);
+        if (mode == 1) mkdirs(out);
         return 0;
     }
     char base[2048] = {0};
     if (!*overlay) { resolve(w32_game_dir, parts, 2, np, out, cap); return 0; }
     char ov[2048]; resolve(overlay, parts, 2, np, ov, sizeof ov);
-    if (exists(ov)) { snprintf(out, cap, "%s", ov); return 0; }
+    if (exists(ov) || mode == 2) { snprintf(out, cap, "%s", ov); return 0; }
+    if (whited_out(ov)) { if (mode) mkdirs(ov); snprintf(out, cap, "%s", ov); return 0; }   /* deleted: not found, or made anew */
     if (*layer) {                       /* the expansion layer: read where it has the file */
         char ly[2048]; resolve(layer, parts, 2, np, ly, sizeof ly);
         struct stat lst;
@@ -97,7 +129,8 @@ static int host_path(const char *win, char *out, size_t cap, int mode, const cha
     if (!*base) resolve(w32_game_dir, parts, 2, np, base, sizeof base);
     if (!mode) { snprintf(out, cap, "%s", base); return 0; }
     struct stat st;
-    if (!stat(base, &st) && S_ISREG(st.st_mode)) copy_file(base, ov); else mkdirs(ov);
+    if (!stat(base, &st) && S_ISREG(st.st_mode)) { if (copy_file(base, ov)) return -1; }   /* (no copy: the open fails) */
+    else mkdirs(ov);
     snprintf(out, cap, "%s", ov);
     return 0;
 }
@@ -188,21 +221,53 @@ IMPL(kernel32, CreateDirectoryA)
     RET(1, 2);
 }
 /* deleting or moving only ever touches the data folder: the game folder and the expansion layer are never changed */
+static int inside(const char *p, const char *dir)     /* p is dir or below it: a whole folder name, not a prefix of one */
+{
+    size_t n = strlen(dir);                               /* (the overlay <data>/game is a prefix of <data>/game-files) */
+    return n && !strncmp(p, dir, n) && (p[n] == '/' || p[n] == 0);
+}
 static int writable_path(const char *p)
 {
     extern char w32_drive_c[1024];
-    size_t a = strlen(w32_drive_c), b = strlen(w32_game_overlay);
     if (!*w32_game_overlay) return 1;                     /* no overlay: the game runs from a folder it may change */
-    return (a && !strncmp(p, w32_drive_c, a)) || (b && !strncmp(p, w32_game_overlay, b));
+    return inside(p, w32_drive_c) || inside(p, w32_game_overlay);
 }
-IMPL(kernel32, RemoveDirectoryA) { char p[2048]; if (host(c, ARG(0), p, 0) || !writable_path(p) || rmdir(p)) { w32_set_last_error(c, 2); RET(0, 1); } RET(1, 1); }
-IMPL(kernel32, DeleteFileA) { char p[2048]; if (host(c, ARG(0), p, 0) || !writable_path(p) || unlink(p)) { w32_set_last_error(c, 2); RET(0, 1); } RET(1, 1); }
+/* a game-folder path: where it is or would be in the overlay, and whether the expansion layer or the game folder has
+ * it (what shows once the overlay copy is gone); 0 for other paths */
+static int lower_copy(const char *win, char *ov, int want_dir)
+{
+    char lo[2048]; struct stat st;
+    if (!*w32_game_overlay || w32_host_path(win, ov, 2048, 2) || !inside(ov, w32_game_overlay)) return 0;
+    if (host_path(win, lo, sizeof lo, 0, w32_game_layer, "") || stat(lo, &st)) return 0;   /* (the layer as the top) */
+    return want_dir ? S_ISDIR(st.st_mode) : !S_ISDIR(st.st_mode);
+}
+IMPL(kernel32, RemoveDirectoryA)
+{
+    char p[2048], ov[2048]; struct stat st;
+    if (host(c, ARG(0), p, 0) || stat(p, &st) || !S_ISDIR(st.st_mode)) { w32_set_last_error(c, 2); RET(0, 1); }
+    if (lower_copy(GS(ARG(0)), ov, 1)) { w32_set_last_error(c, 145); RET(0, 1); }   /* the game's own folder below: not empty */
+    if (!writable_path(p)) { w32_set_last_error(c, 5); RET(0, 1); }
+    if (rmdir(p)) { w32_set_last_error(c, errno == ENOTEMPTY || errno == EEXIST ? 145 : 5); RET(0, 1); }
+    RET(1, 1);
+}
+IMPL(kernel32, DeleteFileA)
+{
+    char p[2048], ov[2048]; struct stat st;
+    if (host(c, ARG(0), p, 0) || lstat(p, &st) || S_ISDIR(st.st_mode)) { w32_set_last_error(c, 2); RET(0, 1); }
+    int lower = lower_copy(GS(ARG(0)), ov, 0);               /* a game file: marked deleted, or the copy below comes back */
+    if (!lower && !writable_path(p)) { w32_set_last_error(c, 5); RET(0, 1); }
+    if (lower && mark_deleted(ov)) { w32_set_last_error(c, 5); RET(0, 1); }
+    if (writable_path(p) && unlink(p)) { w32_set_last_error(c, 5); RET(0, 1); }
+    RET(1, 1);
+}
 IMPL(kernel32, MoveFileA)
 {
-    char a[2048], b[2048]; struct stat st;
+    char a[2048], b[2048], ov[2048]; struct stat st;
     if (host(c, ARG(0), a, 0) || host(c, ARG(1), b, 1)) RET(0, 2);
     if (!writable_path(a)) { w32_set_last_error(c, 5); RET(0, 2); }
     if (!stat(b, &st)) { w32_set_last_error(c, 183); RET(0, 2); }
+    int lower = lower_copy(GS(ARG(0)), ov, 0);               /* moved away: the copy below stays hidden */
+    if (lower && mark_deleted(ov)) { w32_set_last_error(c, 5); RET(0, 2); }
     if (rename(a, b)) { w32_set_last_error(c, 2); RET(0, 2); }
     RET(1, 2);
 }
@@ -394,10 +459,15 @@ IMPL(kernel32, FindFirstFileA)
     size_t dl = strlen(dirwin);
     int docs = w32_loa_docs && dl >= 10 && !strcasecmp(dirwin + dl - 10, "\\Documents");
     int is_root = strlen(dirwin) <= 3;
+    /* names marked deleted in the overlay (see whited_out): the expansion layer's and the game folder's copies are left out */
+    size_t ovl = strlen(w32_game_overlay); char **gone = 0; int ngone = 0;
     for (int di = 0; di < nd; di++) {
+        int lower = ovl && !(strncmp(dirs[di], w32_game_overlay, ovl) == 0 && (dirs[di][ovl] == '/' || !dirs[di][ovl]));
         DIR *d = opendir(dirs[di]); if (!d) continue;
         struct dirent *e;
         while ((e = readdir(d))) {
+            if (!lower && ovl && !strncmp(e->d_name, ".wh.", 4) && e->d_name[4]) { gone = realloc(gone, (size_t)(ngone + 1) * sizeof *gone); gone[ngone++] = strdup(e->d_name + 4); }
+            if (lower) { int g = 0; for (int j = 0; j < ngone && !g; j++) g = !strcasecmp(gone[j], e->d_name); if (g) continue; }
             if (is_root && (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))) continue;
             if (e->d_name[0] == '.' && strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) continue;    /* host dotfiles */
             if (docs && !strcasecmp(e->d_name, "Dungeon Siege")) continue;
@@ -411,6 +481,8 @@ IMPL(kernel32, FindFirstFileA)
         }
         closedir(d);
     }
+    for (int j = 0; j < ngone; j++) free(gone[j]);
+    free(gone);
     qsort(fd->names, (size_t)fd->n, sizeof *fd->names, ci_cmp);       /* "." and ".." sort first */
     if (getenv("W32_DIRLOG")) fprintf(stderr, "w32: FindFirstFile(%s) pattern %s: %d\n", win, pt, fd->n);
     if (!fd->n) { free(fd->names); free(fd); w32_set_last_error(c, 2); RET(0xffffffffu, 2); }
