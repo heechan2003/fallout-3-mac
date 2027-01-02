@@ -40,6 +40,9 @@ OVERRIDES = {             # address: description (runtime/win32/hooks.c rt_overr
 # The same for Fallout 3 1.7.0.3 (runtime/win32/fo3_fixes.c)
 FO3_HOOKS = {0x0068203a: 'the start menu: the Downloads entry is made, its flags are still to be cleared'}
 FO3_OVERRIDES = {0x0086c280: 'BSTimer::Update: the length of a frame from a precise clock'}
+# Faults in the game's own code that one instruction of the same length puts right: address: (original bytes, new bytes, what)
+FO3_PATCHES = {0x006458ef: ('dc2d6007dc00', 'dc256007dc00', 'bearing of a compass marker, more than 180 degrees: angle - 2 pi, not 2 pi - angle '
+                            '(the quest arrow was at the right edge for a target behind to the left)')}
 
 # Fallout 3's C library maths, --regs only. FO3_NATIVE (square root and conversions to integer) runs natively wherever it is
 # called. FO3_X87: functions that hand flags and the x87 stack around among hand-written helpers; the x87 values each takes
@@ -62,6 +65,14 @@ class Lifter:
         self.imports = sorted(self.pe.imports.items())                # [(iat_va, 'DLL!name')]
         self.imp_index = {va: k for k, (va, _) in enumerate(self.imports)}
         self.cache = {}; self.unsup = collections.Counter(); self.unres_jt = []; self.internal = []; self.discovered = []; self.tail_edges = collections.defaultdict(set); self.scc_of = {}
+    def patch(self, patches):
+        """replace instructions before anything is decoded; the program's other data keeps the original"""
+        code = bytearray(self.code)
+        for va, (old, new, _) in patches.items():
+            old, new = bytes.fromhex(old), bytes.fromhex(new); k = va - self.TLO
+            if len(old) != len(new) or code[k:k + len(old)] != old: raise SystemExit('patch at 0x%08x: not the expected instruction' % va)
+            code[k:k + len(old)] = new
+        self.code = bytes(code); self.cache.clear()
     def ins(self, va):
         if va in self.cache: return self.cache[va]
         r = None
@@ -909,6 +920,7 @@ def main():
         edition = a.game if a.game == 'fo3' else identify(a.exe, prepared=True)
         if edition == 'fo3':                             # Fallout 3: its own, none of the DS2 hooks apply
             L.hooks = dict(FO3_HOOKS); L.overrides = dict(FO3_OVERRIDES)
+            L.patch(FO3_PATCHES)
             if a.regs: L.native = FO3_NATIVE; L.x87_known = FO3_X87
         elif edition == 'broken-world':
             L.guest_flow = True

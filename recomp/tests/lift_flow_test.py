@@ -199,3 +199,13 @@ with tempfile.TemporaryDirectory() as d:
     path=Path(d);(path/'flow.c').write_text('#include "rt.h"\n'+'\n'.join(functions.values())+driver)
     subprocess.run(['clang','-O2',*compatible_flags('clang'),'-D_GNU_SOURCE','-DDS2_BROKEN_WORLD','-I',str(ROOT/'runtime'),str(path/'flow.c'),str(ROOT/'runtime/rt.c'),'-lm','-pthread','-o',str(path/'flow')],check=True)
     subprocess.run([str(path/'flow')],check=True)
+
+# One replaced instruction (FO3_PATCHES): fsubr becomes fsub, and bytes other than the expected ones are refused.
+from lift import FO3_PATCHES
+va,(old,new,_)=next(iter(FO3_PATCHES.items()))
+l=lifter(va,bytes.fromhex(old+'c3'),[va]);assert l.ins(va).mnemonic=='fsubr'
+l.patch(FO3_PATCHES);assert l.ins(va).mnemonic=='fsub' and l.ins(va+6).mnemonic=='ret'
+try: l.patch(FO3_PATCHES)
+except SystemExit: pass
+else: raise AssertionError('patched twice')
+print('patched instruction PASS')

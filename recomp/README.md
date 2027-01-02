@@ -19,7 +19,7 @@ sound and DirectPlay.
 | Runtime core | `runtime/rt.c`, `runtime/rt.h`, `runtime/rt_sse.h` |
 | The Windows functions the game uses | `runtime/win32/` |
 | Direct3D 9, with the game's own shaders translated to Metal by MojoShader | `runtime/win32/d3d9.c`, `d3d9_shader.c`, `../src/renderer/renderer.m` |
-| Fixes for faults in Fallout 3's own code | `runtime/win32/fo3_fixes.c` |
+| Fixes for faults in Fallout 3's own code | `runtime/win32/fo3_fixes.c`; single instructions: `FO3_PATCHES` in `tools/lift.py` |
 | Mac app and launch window | `host/main.m`, `host/launcher.m` |
 
 For Fallout 3 the analysis finds 87,370 functions and covers 94.9% of the code; 172 jump tables are not resolved, and stop
